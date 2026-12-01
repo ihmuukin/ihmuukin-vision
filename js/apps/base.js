@@ -116,15 +116,17 @@ const ROWS = [
   ['Камерын өнцөг (FOV)', 'camFov', 'step', 2, 46, 96, v => v + '°'],
   ['Камерын томруулалт', 'zoom', 'step', .1, 1, 1.8, v => v.toFixed(1) + '×'],
   ['Цонхны зай', 'winDist', 'step', .1, 1.1, 3.2, v => v.toFixed(1) + ' м'],
-  ['Шилэн бүдэгрүүлэлт', 'glass', 'toggle'],
+  ['Камерын чанар', 'camRes', 'choice', [['fhd', '1080p · тод'], ['hd', '720p · хөнгөн']]],
+  ['Шилэн бүдэгрүүлэлт (утсанд удаан)', 'glass', 'toggle'],
   ['Гар таних'],
   ['Гар таних', 'hands', 'toggle'],
+  ['Гар таних GPU-ээр (хурдан)', 'handGPU', 'toggle'],
   ['Заагч (VR-д автомат: харж чимхэх)', 'pointer', 'choice', [['auto', 'Автомат'], ['gaze', 'Харж чимхэх'], ['hand', 'Гараар заах']]],
   ['Чимхэлтийн мэдрэмж', 'pinch', 'choice', [['low', 'Бага'], ['normal', 'Дунд'], ['high', 'Их']]],
   ['Гарыг цонхны өмнө харуулах', 'occlusion', 'toggle'],
   ['Гарын араг яс', 'skeleton', 'toggle'],
   ['Харцаар удаан харж сонгох', 'dwell', 'toggle'],
-  ['Таних давтамж', 'handHz', 'choice', [[15, '15'], [25, '25'], [30, '30']]],
+  ['Таних давтамж', 'handHz', 'choice', [[15, '15'], [24, '24'], [30, '30']]],
   ['Систем'],
   ['Дуу ба чичиргээ', 'sound', 'toggle'],
   ['Дуу хоолойн хэл', 'voiceLang', 'choice', [['mn-MN', 'Монгол'], ['en-US', 'English']]],
@@ -151,7 +153,7 @@ export class SettingsApp extends App {
         else if (type === 'choice') ctl = `<div class="seg">${a.map(([v, l]) => `<button class="${String(s[key]) === String(v) ? 'on' : ''}" data-action="set:${key}:${v}">${l}</button>`).join('')}</div>`;
         else if (type === 'field') ctl = this.field(key, 'Заавал биш · хайлтад хэрэгтэй', s[key] ? '••••' + s[key].slice(-4) : '');
         return `<div class="set-row"><span>${label}</span><div class="set-ctl">${ctl}</div></div>`;
-      }).join('') + `<p class="set-foot">IHMUUKIN Vision · гар таних нь энэ төхөөрөмж дээр ажиллана, камерын зураг хаашаа ч илгээгдэхгүй.<br>Камер: ${os.camera.ready ? os.camera.video.videoWidth + '×' + os.camera.video.videoHeight + (os.camera.mirror ? ' · толин' : '') : 'асаагүй'} · ${esc(os.head.status)} · Гар: ${esc(os.hands.status)}</p>`,
+      }).join('') + `<p class="set-foot">IHMUUKIN Vision · гар таних нь энэ төхөөрөмж дээр ажиллана, камерын зураг хаашаа ч илгээгдэхгүй.<br>Камер: ${esc(os.camera.label)} · ${esc(os.head.status)} · Гар: ${esc(os.hands.status)}${os.hands.delegate ? ' · ' + os.hands.delegate + ' ' + Math.round(os.hands.inferMs) + ' мс · ' + Math.round(os.hands.fps) + ' Hz' : ''}</p>`,
     };
   }
   onAction(a) {

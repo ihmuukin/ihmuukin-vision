@@ -14,14 +14,18 @@ import { Feedback } from './js/feedback.js';
 import { Voice } from './js/voice.js';
 
 const $ = s => document.querySelector(s);
+// Older Android WebViews lack roundRect: one missing method must never stop the render loop.
+for (const C of [window.CanvasRenderingContext2D, window.OffscreenCanvasRenderingContext2D]) if (C && !C.prototype.roundRect) C.prototype.roundRect = function (x, y, w, h) { this.rect(x, y, w, h); };
+const COARSE = matchMedia('(pointer: coarse)').matches;
 const KEY = 'ihmuukin.vision.v5', SESSION = 'ihmuukin.vision.session';
-const DEFAULTS = { env: 'passthrough', ipd: 63, depth: 1, lensShift: 0, camFov: 66, zoom: 1, winDist: 1.9, glass: true, hands: true, pointer: 'auto', sound: true, voiceLang: 'mn-MN', v: 6, pinch: 'normal', occlusion: true, skeleton: false, dwell: false, handHz: 25, smoothing: 2, bgDepth: 4, debug: false, ytKey: '' };
+const DEFAULTS = { env: 'passthrough', ipd: 63, depth: 1, lensShift: 0, camFov: 66, zoom: 1, winDist: 1.9, glass: !COARSE, hands: true, pointer: 'auto', sound: true, voiceLang: 'mn-MN', v: 7, pinch: 'normal', occlusion: true, skeleton: false, dwell: false, handHz: 30, smoothing: 2, camRes: 'fhd', handGPU: true, bgDepth: 4, debug: false, ytKey: '' };
 
 class VisionOS {
   constructor() {
     this.settings = { ...DEFAULTS };
     try { Object.assign(this.settings, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { }
-    if ((this.settings.v || 0) < 6) Object.assign(this.settings, { pointer: 'auto', sound: true, voiceLang: 'mn-MN', v: 6 }); // v1.1: look + pinch in VR
+    if ((this.settings.v || 0) < 6) Object.assign(this.settings, { pointer: 'auto', sound: true, voiceLang: 'mn-MN' }); // v1.1: look + pinch in VR
+    if ((this.settings.v || 0) < 7) Object.assign(this.settings, { handHz: 30, camRes: 'fhd', handGPU: true, glass: !COARSE, v: 7 }); // v1.2: phone performance defaults
     this.vr = false; this.dim = 0; this.dimNow = 0; this.root = $('#space'); this.hints = new Set();
     this.head = new Head(); this.space = new Space(this, $('#eyes')); this.camera = new Camera(this); this.hands = new HandTracker(this);
     this.handviz = new HandViz(this); this.env = new Environment(this); this.keyboard = new Keyboard(this); this.input = new Input(this); this.feedback = new Feedback(this); this.voice = new Voice(this);
@@ -162,6 +166,9 @@ class VisionOS {
     if (k === 'env' && v !== 'passthrough') this.lastEnv = v;
     this.settings[k] = v; this.save(); this.applyClasses();
     if (k === 'winDist') for (const p of this.space.panels.values()) if (p.kind === 'window') p.dist = v;
+    if (k === 'camRes') this.camera.restart();
+    if (k === 'handGPU') { this.settings.handTuned = true; this.save(); this.hands.reload().then(() => this.changed()); } // a manual choice wins over auto-tuning
+    if (k === 'glass') this.autoLite = false, this.applyClasses();
     this.changed();
   }
   save() { try { localStorage.setItem(KEY, JSON.stringify(this.fallbackEnv ? { ...this.settings, env: 'passthrough' } : this.settings)); } catch { } }
@@ -195,6 +202,16 @@ class VisionOS {
 
   // ---------- frame loop ----------
   frame(now) {
+    requestAnimationFrame(t => this.frame(t)); // scheduled first: an error in one frame can never freeze the app
+    const t0 = performance.now();
+    try { this.tick(now); }
+    catch (e) {
+      this.errors = (this.errors || 0) + 1; this.lastError = String(e?.message || e); console.error(e);
+      if (!this.errorShown) { this.errorShown = true; this.toast('Алдаа гарсан ч үргэлжилж байна: ' + this.lastError); }
+    }
+    this.jsMs = (this.jsMs || 0) * .95 + (performance.now() - t0) * .05;
+  }
+  tick(now) {
     this.head.update();
     this.hands.update(now);
     const hands = this.hands.enabled ? this.hands.active(now) : [];
@@ -207,8 +224,9 @@ class VisionOS {
       if (!h.cursor) h.cursor = raw; else if (!hold) h.cursor = { x: lerp(h.cursor.x, raw.x, .55), y: lerp(h.cursor.y, raw.y, .55) };
       h.palmPx = Math.hypot(h.eyePts[5].x - h.eyePts[17].x, h.eyePts[5].y - h.eyePts[17].y);
     }
-    this.space.render();
+    // Pointer hit-tests run before this frame's style writes, so elementFromPoint never forces a relayout.
     this.input.update(now, hands);
+    this.space.render();
     for (const p of this.space.panels.values()) p.app.frame?.(now);
     if (this.keyboard.dirty && this.space.panels.get('keyboard')) { this.keyboard.dirty = false; this.space.paint(this.space.panels.get('keyboard')); }
     this.env.draw();
@@ -217,7 +235,6 @@ class VisionOS {
     const pointers = [...this.input.pointers.values()].filter(p => p.source !== 'mouse' && p.source !== 'touch');
     this.handviz.draw(now, hands, pointers);
     this.stats(now, hands);
-    requestAnimationFrame(t => this.frame(t));
   }
   stats(now, hands) {
     this.frames++;
@@ -227,8 +244,11 @@ class VisionOS {
       this.slow = this.fps < 24 ? this.slow + 1 : 0;
       if (this.slow >= 4) { this.autoLite = true; this.applyClasses(); this.toast('Хурд сайжруулахын тулд шилэн эффектийг хөнгөрүүллээ.'); }
     }
-    if (this.fps < 26 && this.settings.handHz > 15) this.hands.cap = 15;
-    const dbg = this.settings.debug ? [`${this.fps.toFixed(0)} FPS · гар ${this.hands.fps.toFixed(0)} Hz · ${this.vr ? 'VR' : 'mono'} · f=${this.space.eyes[0].f.toFixed(0)}`, this.head.status + ` · yaw ${(this.head.yaw / DEG).toFixed(0)}° pitch ${(this.head.pitch / DEG).toFixed(0)}°`, 'Гар: ' + this.hands.status, ...hands.map(h => `${h.side}: ${h.gesture.phase} · pinch ${h.ratio.toFixed(2)}`)].join('\n') : '';
+    // Only throttle hand tracking while rendering is really struggling, and lift it again when it recovers.
+    this.lowFps = this.fps < 22 ? (this.lowFps || 0) + 1 : 0;
+    this.hands.cap = this.lowFps >= 2 && document.body.classList.contains('started') ? 15 : null;
+    const dbg = this.settings.debug ? [`${this.fps.toFixed(0)} FPS · JS ${this.jsMs.toFixed(1)} ms · ${this.vr ? 'VR' : 'mono'}${this.autoLite || !this.settings.glass ? ' · lite' : ''}${this.errors ? ' · алдаа ' + this.errors + ': ' + this.lastError : ''}`,
+      `Гар: ${this.hands.delegate || '-'} · ${this.hands.inferMs.toFixed(0)} ms · ${this.hands.fps.toFixed(0)} Hz · Камер ${this.camera.label}`, this.head.status + ` · yaw ${(this.head.yaw / DEG).toFixed(0)}° pitch ${(this.head.pitch / DEG).toFixed(0)}°`, 'Гар: ' + this.hands.status, ...hands.map(h => `${h.side}: ${h.gesture.phase} · pinch ${h.ratio.toFixed(2)}`)].join('\n') : '';
     for (const e of this.space.eyes) { const el = e.el.querySelector('.dbg'); if (el && el.textContent !== dbg) el.textContent = dbg; }
   }
 }

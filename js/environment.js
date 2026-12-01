@@ -79,15 +79,14 @@ export class Environment {
     for (let a = 0; a <= Math.PI * 2 + .01; a += Math.PI / 48) { const p = this.proj(e, fn(a)); if (!p) { pen = false; continue; } pen ? c.lineTo(...p) : c.moveTo(...p); pen = true; }
     c.stroke();
   }
+  sprite(key, draw) { this.sprites ??= {}; if (!this.sprites[key]) { const c = document.createElement('canvas'); c.width = c.height = 128; draw(c.getContext('2d')); this.sprites[key] = c; } return this.sprites[key]; }
+  puff() { return this.sprite('puff', g => { const r = g.createRadialGradient(64, 64, 0, 64, 64, 64); r.addColorStop(0, 'rgba(255,255,255,.85)'); r.addColorStop(.6, 'rgba(255,255,255,.45)'); r.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = r; g.fillRect(0, 0, 128, 128); }); }
   cloud(c, e, cl, time) {
     const az = cl.az + time * .004, p = this.proj(e, dirFrom(az, cl.el)); if (!p) return;
     const w = e.f * Math.tan(cl.w), h = e.f * Math.tan(cl.h);
     if (p[0] < -w || p[0] > e.env.width + w || p[1] < -h * 2 || p[1] > e.env.height + h) return;
-    for (const [dx, dy, r] of cl.puffs) {
-      const x = p[0] + dx * w, y = p[1] - dy * h, rr = r * h * 1.6, g = c.createRadialGradient(x, y, 0, x, y, rr);
-      g.addColorStop(0, 'rgba(255,255,255,.85)'); g.addColorStop(.6, 'rgba(255,255,255,.45)'); g.addColorStop(1, 'rgba(255,255,255,0)');
-      c.fillStyle = g; c.beginPath(); c.ellipse(x, y, rr * 1.5, rr, 0, 0, Math.PI * 2); c.fill();
-    }
+    const img = this.puff();
+    for (const [dx, dy, r] of cl.puffs) { const x = p[0] + dx * w, y = p[1] - dy * h, rr = r * h * 1.6; c.drawImage(img, x - rr * 1.5, y - rr, rr * 3, rr * 2); }
   }
   // A Mongolian ger standing on the near hills, drawn from angular offsets so it stays world-locked.
   ger(c, e, az, size) {

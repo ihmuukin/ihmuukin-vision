@@ -19,7 +19,7 @@ export class Space {
   get active() { return this.os.vr ? this.eyes : [this.eyes[0]]; }
 
   layout() {
-    const vr = this.os.vr, W = innerWidth, H = innerHeight, dpr = Math.min(devicePixelRatio || 1, vr ? 1.25 : 1.5);
+    const vr = this.os.vr, W = innerWidth, H = innerHeight, dpr = Math.min(devicePixelRatio || 1, vr ? 1 : 1.25); // overlay canvases: enough for glows and cursors
     this.dpr = dpr;
     this.eyes.forEach((e, i) => {
       e.w = vr ? W / 2 : W; e.h = H; e.x0 = vr ? i * W / 2 : 0;
