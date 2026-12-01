@@ -48,8 +48,13 @@ class VisionOS {
     this.setVR(vr, true);
     this.space.add({ id: 'dock', kind: 'dock', app: this.dockApp, w: this.dockApp.w, h: this.dockApp.h, scale: .00085, dist: 1.25, layer: 1, yaw: 0, pitch: -17.5 * DEG });
     this.openHome();
-    const camOK = await this.camera.start();
-    if (!camOK) { this.toast('Камер нээгдсэнгүй — орчин горимд шилжлээ. HTTPS болон камерын зөвшөөрлийг шалгана уу.'); if (this.settings.env === 'passthrough') this.setSetting('env', 'night'); }
+    let camOK = await this.camera.start();
+    if (!camOK) { await new Promise(r => setTimeout(r, 900)); camOK = await this.camera.start(); } // cameras can be slow to release
+    if (!camOK) {
+      this.toast('Камер нээгдсэнгүй — орчин горимд шилжлээ. HTTPS болон камерын зөвшөөрлийг шалгана уу.');
+      // Temporary: not saved, and undone as soon as the camera starts.
+      if (this.settings.env === 'passthrough') { this.fallbackEnv = true; this.settings.env = 'night'; this.changed(); }
+    }
     this.settings.hands = $('#start-hands').checked; this.save();
     if (camOK && this.settings.hands) this.hands.enable();
     if (this.share) { const s = this.share; this.share = null; setTimeout(() => this.openShared(s), 600); }
@@ -72,6 +77,7 @@ class VisionOS {
 
   setVR(on, silent) {
     this.vr = !!on; this.applyClasses(); this.layout();
+    try { window.IhmuukinNative?.orientation?.(on ? 'landscape' : 'any'); } catch { } // Android app: lock landscape for the headset
     if (on) { this.head.enable(); this.camera.attach(); if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().then(() => screen.orientation?.lock?.('landscape')).catch(() => { }); }
     for (const a of Object.values(this.apps)) a.onVR?.(on);
     if (!silent) this.toast(on ? 'VR горим · утсаа VR шилэнд хэвтээ байрлуулна уу' : 'Дэлгэцийн горим');
@@ -130,14 +136,16 @@ class VisionOS {
     this.changed();
   }
   setSetting(k, v) {
+    if (k === 'env') this.fallbackEnv = false;
     if (k === 'env' && v !== 'passthrough') this.lastEnv = v;
     this.settings[k] = v; this.save(); this.applyClasses();
     if (k === 'winDist') for (const p of this.space.panels.values()) if (p.kind === 'window') p.dist = v;
     this.changed();
   }
-  save() { try { localStorage.setItem(KEY, JSON.stringify(this.settings)); } catch { } }
+  save() { try { localStorage.setItem(KEY, JSON.stringify(this.fallbackEnv ? { ...this.settings, env: 'passthrough' } : this.settings)); } catch { } }
   changed() { this.apps.settings.invalidate(); this.apps.env.invalidate(); this.homeApp.invalidate(); this.dockApp.invalidate(); }
   setDim(v) { this.dim = v; }
+  cameraStarted() { if (this.fallbackEnv) { this.fallbackEnv = false; this.settings.env = 'passthrough'; this.changed(); } }
   pickFile(id, pointer) {
     // File choosers need a real screen touch (browser security). A Cardboard button press counts.
     if (navigator.userActivation && !navigator.userActivation.isActive) { this.toast('Файл сонгохын тулд дэлгэцэнд нэг хүрнэ үү (эсвэл VR шилний товч).'); this.pendingPick = id; return; }
@@ -203,5 +211,5 @@ class VisionOS {
 }
 
 const os = new VisionOS();
-// Local development hook only (used by tests/browser-smoke.cjs); not exposed on deployed hosts.
-if (['localhost', '127.0.0.1'].includes(location.hostname)) window.__vision = os;
+// Test hook for local development and the Android app (tests/browser-smoke.cjs, tests/apk-check.cjs); not exposed on the public website.
+if (['localhost', '127.0.0.1'].includes(location.hostname) || window.IhmuukinNative) window.__vision = os;

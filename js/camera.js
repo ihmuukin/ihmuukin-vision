@@ -14,7 +14,7 @@ export class Camera {
         const s = this.stream.getVideoTracks()[0]?.getSettings?.() || {};
         // Rear phone cameras are shown as-is; desktop webcams are mirrored like a mirror.
         this.mirror = s.facingMode ? s.facingMode === 'user' : !/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
-        await this.attach(); document.body.classList.add('camera-live'); return true;
+        await this.attach(); document.body.classList.add('camera-live'); this.os.cameraStarted?.(); return true;
       } catch (e) { this.error = e; this.stop(); return false; } finally { this.starting = null; }
     })();
     return this.starting;
