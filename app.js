@@ -10,18 +10,21 @@ import { HomeApp, DockApp, ClockApp, EnvApp, SettingsApp, NotesApp, PhotosApp } 
 import { BrowserApp } from './js/apps/browser.js';
 import { YouTubeApp, CinemaApp } from './js/apps/media.js';
 import { videoID } from './js/core.js';
+import { Feedback } from './js/feedback.js';
+import { Voice } from './js/voice.js';
 
 const $ = s => document.querySelector(s);
-const KEY = 'ihmuukin.vision.v5';
-const DEFAULTS = { env: 'passthrough', ipd: 63, depth: 1, lensShift: 0, camFov: 66, zoom: 1, winDist: 1.9, glass: true, hands: true, pointer: 'hand', pinch: 'normal', occlusion: true, skeleton: false, dwell: false, handHz: 25, smoothing: 2, bgDepth: 4, debug: false, ytKey: '' };
+const KEY = 'ihmuukin.vision.v5', SESSION = 'ihmuukin.vision.session';
+const DEFAULTS = { env: 'passthrough', ipd: 63, depth: 1, lensShift: 0, camFov: 66, zoom: 1, winDist: 1.9, glass: true, hands: true, pointer: 'auto', sound: true, voiceLang: 'mn-MN', v: 6, pinch: 'normal', occlusion: true, skeleton: false, dwell: false, handHz: 25, smoothing: 2, bgDepth: 4, debug: false, ytKey: '' };
 
 class VisionOS {
   constructor() {
     this.settings = { ...DEFAULTS };
     try { Object.assign(this.settings, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { }
+    if ((this.settings.v || 0) < 6) Object.assign(this.settings, { pointer: 'auto', sound: true, voiceLang: 'mn-MN', v: 6 }); // v1.1: look + pinch in VR
     this.vr = false; this.dim = 0; this.dimNow = 0; this.root = $('#space'); this.hints = new Set();
     this.head = new Head(); this.space = new Space(this, $('#eyes')); this.camera = new Camera(this); this.hands = new HandTracker(this);
-    this.handviz = new HandViz(this); this.env = new Environment(this); this.keyboard = new Keyboard(this); this.input = new Input(this);
+    this.handviz = new HandViz(this); this.env = new Environment(this); this.keyboard = new Keyboard(this); this.input = new Input(this); this.feedback = new Feedback(this); this.voice = new Voice(this);
     this.apps = { browser: new BrowserApp(this), youtube: new YouTubeApp(this), cinema: new CinemaApp(this), photos: new PhotosApp(this), notes: new NotesApp(this), clock: new ClockApp(this), env: new EnvApp(this), settings: new SettingsApp(this) };
     this.homeApp = new HomeApp(this); this.dockApp = new DockApp(this);
     this.applyClasses(); this.layout();
@@ -40,14 +43,14 @@ class VisionOS {
 
   // ---------- lifecycle ----------
   async start(vr) {
-    $('#start').hidden = true; document.body.classList.add('started');
+    $('#start').hidden = true; document.body.classList.add('started'); this.feedback.unlock();
     const touch = matchMedia('(pointer: coarse)').matches;
     if (vr || touch) { try { await document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }); } catch { } }
     if (vr) { try { await screen.orientation?.lock?.('landscape'); } catch { } }
     this.head.enable();
     this.setVR(vr, true);
     this.space.add({ id: 'dock', kind: 'dock', app: this.dockApp, w: this.dockApp.w, h: this.dockApp.h, scale: .00085, dist: 1.25, layer: 1, yaw: 0, pitch: -17.5 * DEG });
-    this.openHome();
+    if (!this.restoreSession()) this.openHome();
     let camOK = await this.camera.start();
     if (!camOK) { await new Promise(r => setTimeout(r, 900)); camOK = await this.camera.start(); } // cameras can be slow to release
     if (!camOK) {
@@ -88,26 +91,44 @@ class VisionOS {
   openApp(id) {
     const app = this.apps[id]; if (!app) return null;
     let p = this.space.panels.get(id);
+    if (p?.closing) { this.space.remove(p); p = null; }
     if (p) { this.space.focus(p); if (Math.abs(Math.atan2(Math.sin(p.yaw - this.head.yaw), Math.cos(p.yaw - this.head.yaw))) > 45 * DEG) { p.yaw = this.head.yaw; p.pitch = clamp(this.head.pitch, -.3, .3); } }
     else {
       const pitch = clamp(this.head.pitch, -18 * DEG, 18 * DEG) + 2 * DEG, spot = this.space.freeSpot(this.head.yaw, pitch, app.w, this.settings.winDist);
       p = this.space.add({ id, kind: 'window', app, w: app.w, h: app.h, chrome: 76, scale: .001, dist: spot.dist, pitch, yaw: spot.yaw });
-      app.onOpen?.();
+      app.onOpen?.(); this.feedback.open();
     }
-    this.closeHome(); return app;
+    this.closeHome(); this.saveSession(); return app;
   }
   closePanel(p) {
     if (!p) return;
     if (this.keyboard.target?.app === p.app) this.keyboard.close();
-    p.app.onClose?.(); this.space.remove(p); this.changed();
+    p.app.onClose?.(); this.space.close(p); this.feedback.close(); this.changed(); this.saveSession();
   }
   openHome() {
-    if (this.space.panels.get('home')) return;
+    const old = this.space.panels.get('home'); if (old && !old.closing) return; if (old) this.space.remove(old);
     this.space.add({ id: 'home', kind: 'home', app: this.homeApp, w: this.homeApp.w, h: this.homeApp.h, scale: .00092, dist: 1.6, layer: 1, yaw: this.head.yaw, pitch: clamp(this.head.pitch, -15 * DEG, 15 * DEG) + 3 * DEG });
     this.dockApp.invalidate();
   }
-  closeHome() { const p = this.space.panels.get('home'); if (p) { this.space.remove(p); this.dockApp.invalidate(); } }
-  toggleHome() { this.space.panels.get('home') ? this.closeHome() : this.openHome(); }
+  closeHome() { const p = this.space.panels.get('home'); if (p && !p.closing) { this.space.close(p); this.dockApp.invalidate(); } }
+  toggleHome() { const p = this.space.panels.get('home'); p && !p.closing ? this.closeHome() : this.openHome(); }
+  // Windows come back where you left them (relative to "forward" after recenter).
+  saveSession() {
+    clearTimeout(this.sessionTimer);
+    this.sessionTimer = setTimeout(() => {
+      const wins = [...this.space.panels.values()].filter(p => p.kind === 'window' && !p.closing).sort((a, b) => a.focus - b.focus).map(p => ({ id: p.id, yaw: +p.yaw.toFixed(4), pitch: +p.pitch.toFixed(4), dist: +p.dist.toFixed(3), scale: +p.scale.toFixed(6) }));
+      const b = this.apps.browser;
+      try { localStorage.setItem(SESSION, JSON.stringify({ wins, browser: { url: b.url, hist: b.hist.slice(-20), idx: Math.min(b.idx, 19) } })); } catch { }
+    }, 400);
+  }
+  restoreSession() {
+    let s; try { s = JSON.parse(localStorage.getItem(SESSION) || 'null'); } catch { }
+    if (!s?.wins?.length) return false;
+    const b = this.apps.browser; if (s.browser?.url) Object.assign(b, { url: s.browser.url, hist: s.browser.hist || [s.browser.url], idx: s.browser.idx ?? 0 });
+    for (const w of s.wins) { if (!this.apps[w.id]) continue; this.openApp(w.id); const p = this.space.panels.get(w.id); if (p) Object.assign(p, { yaw: w.yaw, pitch: w.pitch, dist: w.dist, scale: w.scale }); }
+    this.toast('Өмнөх цонхнуудыг сэргээлээ · Нүүр цэс: доод самбар эсвэл хоосон зайд чимхээд барих');
+    return true;
+  }
   arrange() {
     const wins = [...this.space.panels.values()].filter(p => p.kind === 'window'); const n = wins.length;
     wins.forEach((p, i) => { p.yaw = this.head.yaw + (i - (n - 1) / 2) * 36 * DEG; p.pitch = 0; p.dist = this.settings.winDist; p.scale = .001; });
@@ -126,7 +147,8 @@ class VisionOS {
   system(cmd) {
     if (cmd === 'home') this.toggleHome();
     else if (cmd === 'recenter') { this.head.recenter(); this.toast('Төвлөрүүллээ · цонхнууд таны урд'); }
-    else if (cmd === 'arrange') this.arrange();
+    else if (cmd === 'arrange') { this.arrange(); this.saveSession(); }
+    else if (cmd === 'voice') this.voice.listen('command');
     else if (cmd === 'vr') this.setVR(!this.vr);
     else if (cmd === 'env') this.setSetting('env', this.settings.env === 'passthrough' ? (this.lastEnv || 'night') : 'passthrough');
     else if (cmd === 'hands') {
@@ -143,7 +165,7 @@ class VisionOS {
     this.changed();
   }
   save() { try { localStorage.setItem(KEY, JSON.stringify(this.fallbackEnv ? { ...this.settings, env: 'passthrough' } : this.settings)); } catch { } }
-  changed() { this.apps.settings.invalidate(); this.apps.env.invalidate(); this.homeApp.invalidate(); this.dockApp.invalidate(); }
+  changed() { this.apps.settings.invalidate(); this.apps.env.invalidate(); this.homeApp.invalidate(); this.dockApp.invalidate(); this.keyboard.dirty = true; }
   setDim(v) { this.dim = v; }
   cameraStarted() { if (this.fallbackEnv) { this.fallbackEnv = false; this.settings.env = 'passthrough'; this.changed(); } }
   pickFile(id, pointer) {
@@ -164,6 +186,7 @@ class VisionOS {
     const k = e.key.toLowerCase();
     if (k === 'escape') { if (this.vr) this.setVR(false); }
     else if (k === 'h') this.toggleHome();
+    else if (k === 'm') this.system('voice');
     else if (k === 'r') this.system('recenter');
     else if (k === 'v') this.setVR(!this.vr);
     else if (k === 'arrowleft') this.head.look(.08, 0); else if (k === 'arrowright') this.head.look(-.08, 0);

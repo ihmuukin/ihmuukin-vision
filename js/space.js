@@ -56,7 +56,7 @@ export class Space {
 
   add(spec) {
     const p = Object.assign({ yaw: 0, pitch: 0, dist: 1.8, scale: .001, chrome: 0, layer: 0, els: [], m: [], visible: true }, spec);
-    p.htot = p.h + p.chrome; p.focus = ++this.seq;
+    p.htot = p.h + p.chrome; p.focus = ++this.seq; p.born = performance.now(); p.anim = 0;
     for (const e of this.eyes) {
       const el = document.createElement('div');
       el.className = 'panel ' + p.kind; el.dataset.panel = p.id;
@@ -69,7 +69,9 @@ export class Space {
     for (const e of this.eyes) p.app.mountLive?.(e.i, p.els[e.i]);
     return p;
   }
-  remove(p) { if (!p) return; p.els.forEach(el => el.remove()); this.panels.delete(p.id); }
+  remove(p) { if (!p) return; p.els.forEach(el => el.remove()); if (this.panels.get(p.id) === p) this.panels.delete(p.id); }
+  // Animated close: fades and shrinks, then removes. A closing panel is no longer pickable.
+  close(p) { if (p && !p.closing) p.closing = performance.now(); }
   focus(p) { if (p) p.focus = ++this.seq; }
 
   pose(p) {
@@ -80,7 +82,14 @@ export class Space {
   render() {
     this.updateEyes();
     const list = [...this.panels.values()];
-    for (const p of list) { p.app.follow?.(p); this.pose(p); }
+    const now = performance.now();
+    for (const p of list) {
+      if (p.closing) { const t = (now - p.closing) / 200; if (t >= 1) { this.remove(p); continue; } p.anim = 1 - t * t; }
+      else { const t = Math.min(1, (now - p.born) / 380); p.anim = 1 - Math.pow(1 - t, 3); }
+      p.app.follow?.(p); this.pose(p);
+      const o = p.anim >= 1 ? '' : p.anim.toFixed(3); for (const el of p.els) if (el.style.opacity !== o) el.style.opacity = o;
+    }
+    list.splice(0, list.length, ...list.filter(p => this.panels.has(p.id) && this.panels.get(p.id) === p));
     for (const e of this.eyes) {
       const on = this.os.vr || e.i === 0;
       for (const p of list) {
@@ -99,7 +108,7 @@ export class Space {
   }
 
   matrix(p, e) {
-    const s = p.scale, W = p.w, H = p.h, G = mul3(e.Rv, p.R), t = mulv(e.Rv, sub(p.c, e.pos));
+    const s = p.scale * (.88 + .12 * (p.anim ?? 1)), W = p.w, H = p.h, G = mul3(e.Rv, p.R), t = mulv(e.Rv, sub(p.c, e.pos));
     const g0 = col(G, 0), g1 = col(G, 1), g2 = col(G, 2);
     const t2 = [0, 1, 2].map(i => t[i] - g0[i] * s * W / 2 + g1[i] * s * H / 2);
     const b0 = g0.map(v => v * s), b1 = g1.map(v => -v * s), b2 = g2.map(v => v * s);
@@ -118,7 +127,8 @@ export class Space {
     const n = col(p.R, 2), den = dot(d, n); if (den > -1e-4) return null;
     const t = dot(p.c, n) / den; if (t <= 0) return null;
     const rel = sub(d.map(v => v * t), p.c);
-    return { panel: p, t, u: dot(rel, col(p.R, 0)) / p.scale + p.w / 2, v: p.h / 2 - dot(rel, col(p.R, 1)) / p.scale };
+    const sc = p.scale * (.88 + .12 * (p.anim ?? 1));
+    return { panel: p, t, u: dot(rel, col(p.R, 0)) / sc + p.w / 2, v: p.h / 2 - dot(rel, col(p.R, 1)) / sc };
   }
 
   pick(x, y, only) {
@@ -126,7 +136,7 @@ export class Space {
     if (only) return this.hitPanel(only, d);
     let best = null;
     for (const p of this.panels.values()) {
-      if (!p.visible || !p.m[0]?.ok) continue;
+      if (!p.visible || p.closing || !p.m[0]?.ok) continue;
       const h = this.hitPanel(p, d);
       if (!h || h.u < 0 || h.u > p.w || h.v < 0 || h.v > p.htot) continue;
       const rank = h.t - p.layer * 10 - p.focus * 1e-6;

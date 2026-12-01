@@ -83,6 +83,15 @@ export class HandViz {
       }
       f.setTransform(d, 0, 0, d, 0, 0);
       for (const p of pointers) this.cursor(f, e, p, now);
+      const two = os.input.two;
+      if (two?.a && two.b) { // two-hand resize: a bridge between the pinch points and the new size
+        const sh = e.lens + sp.disparity(e, two.panel.dist);
+        f.save(); f.strokeStyle = 'rgba(190,240,255,.9)'; f.lineWidth = 3; f.setLineDash([10, 8]);
+        f.beginPath(); f.moveTo(two.a.x + sh, two.a.y); f.lineTo(two.b.x + sh, two.b.y); f.stroke(); f.setLineDash([]);
+        for (const q of [two.a, two.b]) { f.beginPath(); f.arc(q.x + sh, q.y, 9, 0, Math.PI * 2); f.fillStyle = '#e6fbff'; f.fill(); }
+        const mx = (two.a.x + two.b.x) / 2 + sh, my = (two.a.y + two.b.y) / 2 - 18, txt = Math.round(two.panel.scale / .001 * 100) + '%';
+        f.font = '600 15px system-ui'; f.textAlign = 'center'; f.fillStyle = 'rgba(20,24,30,.75)'; f.beginPath(); f.roundRect(mx - 32, my - 14, 64, 26, 13); f.fill(); f.fillStyle = '#fff'; f.fillText(txt, mx, my + 5); f.restore();
+      }
     }
   }
   cursor(c, e, p, now) {
@@ -97,9 +106,11 @@ export class HandViz {
       c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.stroke();
       c.fillStyle = p.down ? 'rgba(214,255,233,.9)' : `rgba(255,255,255,${.25 + close * .5})`; c.beginPath(); c.arc(x, y, p.down ? 5 : 3 + close * 3, 0, Math.PI * 2); c.fill();
     } else if (p.source === 'gaze') {
-      c.fillStyle = hover ? '#fff' : 'rgba(255,255,255,.85)'; c.shadowColor = 'rgba(0,0,0,.5)'; c.shadowBlur = 4;
-      c.beginPath(); c.arc(x, y, p.down ? 5 : 3.5, 0, Math.PI * 2); c.fill();
-      if (hover) { c.strokeStyle = 'rgba(255,255,255,.9)'; c.lineWidth = 2; c.beginPath(); c.arc(x, y, 11, 0, Math.PI * 2); c.stroke(); }
+      // Look + pinch reticle: the ring tightens as your fingers close, fills when the pinch lands.
+      const close = p.close || 0, ring = p.down ? 7 : (hover ? 12 : 9) - close * 4;
+      c.fillStyle = hover || p.down ? '#fff' : 'rgba(255,255,255,.85)'; c.shadowColor = 'rgba(0,0,0,.5)'; c.shadowBlur = 4;
+      c.beginPath(); c.arc(x, y, p.down ? 5 : 3, 0, Math.PI * 2); c.fill();
+      if (hover || close > .05 || p.down) { c.strokeStyle = p.down ? '#d6ffe9' : `rgba(255,255,255,${.55 + close * .45})`; c.lineWidth = 2 + close; c.beginPath(); c.arc(x, y, ring, 0, Math.PI * 2); c.stroke(); }
       if (p.dwellProgress > 0) { c.strokeStyle = '#9fe8ff'; c.lineWidth = 3; c.beginPath(); c.arc(x, y, 11, -Math.PI / 2, -Math.PI / 2 + p.dwellProgress * Math.PI * 2); c.stroke(); }
     }
     if (p.holdProgress > 0) { c.strokeStyle = '#9fe8ff'; c.lineWidth = 3.5; c.beginPath(); c.arc(x, y, 22, -Math.PI / 2, -Math.PI / 2 + p.holdProgress * Math.PI * 2); c.stroke(); }

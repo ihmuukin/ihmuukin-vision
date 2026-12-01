@@ -51,31 +51,63 @@ export class Input {
   }
 
   // ---------- virtual pointers ----------
+  // Effective targeting mode. "auto": look + pinch in the headset (visionOS style), hand pointer on a plain screen.
+  mode() { const m = this.os.settings.pointer; return m === 'auto' || !m ? (this.os.vr ? 'gaze' : 'hand') : m; }
   gaze() {
-    if (!this.os.vr && this.os.settings.pointer !== 'gaze') { this.pointers.delete('gaze'); return null; }
+    if (!this.os.vr && this.mode() !== 'gaze') { const g = this.pointers.get('gaze'); if (g) { this.clearHover(g); this.pointers.delete('gaze'); } return null; }
     const e = this.os.space.eyes[0];
-    const g = this.pointers.get('gaze') || { id: 'gaze', source: 'gaze', down: false, x: 0, y: 0 };
-    g.x = e.w / 2; g.y = e.h / 2; this.pointers.set('gaze', g); return g;
+    let g = this.pointers.get('gaze'); if (!g) { g = { id: 'gaze', source: 'gaze', down: false, x: e.w / 2, y: e.h / 2 }; this.pointers.set('gaze', g); }
+    return g;
   }
 
   update(now, hands) {
-    const os = this.os, gazeMode = os.settings.pointer === 'gaze';
+    const os = this.os, gazeMode = this.mode() === 'gaze', e = os.space.eyes[0];
     const g = this.gaze();
     const live = new Set(['gaze']);
-    for (const h of hands) {
+    if (!gazeMode) for (const h of hands) {
       if (!h.cursor) continue;
-      if (gazeMode) continue;
       const id = 'hand:' + h.side; live.add(id);
       const p = this.pointers.get(id) || { id, source: 'hand', down: false };
       p.x = h.cursor.x; p.y = h.cursor.y; p.down = h.gesture.pinching; p.hand = h;
       this.pointers.set(id, p);
     }
-    if (g) g.down = this.screenDown || (gazeMode && hands.some(h => h.gesture.pinching));
+    if (g) {
+      const pinching = hands.filter(h => h.gesture.pinching && h.cursor);
+      g.down = this.screenDown || (gazeMode && pinching.length > 0);
+      let x = e.w / 2, y = e.h / 2;
+      // Look at it, pinch anywhere, then move the pinched hand: the pointer follows the hand from where you looked.
+      if (gazeMode && g.down && !this.screenDown) {
+        const h = pinching.includes(g.anchorHand) ? g.anchorHand : pinching[0];
+        if (h !== g.anchorHand) { g.anchorHand = h; g.anchor = { x: h.cursor.x, y: h.cursor.y }; g.base = { x: g.x ?? x, y: g.y ?? y }; }
+        x = g.base.x + (h.cursor.x - g.anchor.x) * 1.5; y = g.base.y + (h.cursor.y - g.anchor.y) * 1.5; g.hand = h;
+      } else { g.anchorHand = null; g.hand = null; if (!g.down && g.wasDown) { x = g.x; y = g.y; } } // release where the drag ended
+      g.x = x; g.y = y;
+      const up = { low: .36, normal: .42, high: .48 }[os.settings.pinch] || .42;
+      g.close = gazeMode ? Math.max(0, ...hands.map(h => clamp((up - h.ratio) / .3, 0, 1))) : 0;
+    }
+    this.twoHands(hands);
     for (const p of [...this.pointers.values()]) {
       if (p.source === 'hand' && !live.has(p.id)) { if (p.cap) p.cap.cancel = true; p.down = false; this.step(p, now); this.clearHover(p); this.pointers.delete(p.id); continue; }
       this.step(p, now);
     }
     this.runMomentum(now);
+  }
+
+  // Two pinching hands scale the window you are pointing at (spread apart = bigger).
+  twoHands(hands) {
+    const pin = hands.filter(h => h.gesture.pinching && h.cursor);
+    if (pin.length < 2) { if (this.two) { this.two = null; this.os.saveSession(); this.os.changed(); } return; }
+    const [a, b] = pin, d = Math.hypot(a.cursor.x - b.cursor.x, a.cursor.y - b.cursor.y);
+    if (!this.two) {
+      // The window between your hands (or, in look mode, the one you look at); else whichever a hand points at.
+      const g = this.pointers.get('gaze'), mid = this.mode() === 'gaze' && g ? g.hit : this.os.space.pick((a.cursor.x + b.cursor.x) / 2, (a.cursor.y + b.cursor.y) / 2);
+      const panel = [mid?.panel, ...[...this.pointers.values()].map(p => p.cap?.panel || p.hit?.panel)].find(p => p && p.kind === 'window');
+      if (!panel) return;
+      for (const p of this.pointers.values()) if (p.cap) { p.cap.cancel = true; p.cap.kind = 'two'; }
+      this.two = { panel, d0: Math.max(30, d), s0: panel.scale };
+    }
+    const t = this.two; t.a = a.cursor; t.b = b.cursor;
+    t.panel.scale = clamp(t.s0 * d / t.d0, t.panel.app.minScale || .00045, t.panel.app.maxScale || .0024);
   }
 
   step(p, now) {
@@ -87,6 +119,7 @@ export class Input {
     p.wasDown = p.down;
     const target = p.cap?.el || hit?.el?.closest?.(ACTIONABLE) || null;
     this.setHover(p, target, hit);
+    if (p.hoverEl && hit && hit.panel === p.hoverPanel && p.source !== 'touch') this.light(p, hit);
     if (p.source === 'gaze' && this.os.settings.dwell && !p.down) this.dwell(p, target, now);
   }
 
@@ -97,6 +130,16 @@ export class Input {
     this.clearHover(p, true);
     p.hoverEl = el; p.hoverTwins = el ? this.os.space.twins(el) : [];
     p.hoverTwins.forEach(t => t.classList.add('hov'));
+    if (el && (p.source === 'hand' || p.source === 'gaze')) this.os.feedback.hover();
+  }
+  // visionOS-like hover: a soft light spot that follows the pointer across the hovered control.
+  light(p, hit) {
+    const el = p.hoverEl, root = hit.panel.els[0]; if (!root.contains(el)) return;
+    let x = 0, y = 0, n = el; while (n && n !== root) { x += n.offsetLeft; y += n.offsetTop; n = n.offsetParent; }
+    for (let a = el.parentElement; a && a !== root; a = a.parentElement) { x -= a.scrollLeft; y -= a.scrollTop; }
+    const hx = Math.round(clamp((hit.u - x) / (el.offsetWidth || 1), 0, 1) * 100) + '%', hy = Math.round(clamp((hit.v - y) / (el.offsetHeight || 1), 0, 1) * 100) + '%';
+    if (p.hx === hx && p.hy === hy) return; p.hx = hx; p.hy = hy;
+    for (const t of p.hoverTwins) { t.style.setProperty('--hx', hx); t.style.setProperty('--hy', hy); }
   }
   clearHover(p, keepPanel) {
     p.hoverTwins?.forEach(t => t.classList.remove('hov')); p.hoverTwins = []; p.hoverEl = null;
@@ -117,6 +160,7 @@ export class Input {
     const actionEl = el?.closest?.(ACTIONABLE) || null;
     const c = { panel, el: actionEl, iframe: el?.tagName === 'IFRAME' ? el : null, scroller: el?.closest?.('[data-scroll]') || null, u0: hit?.u, v0: hit?.v, x0: p.x, y0: p.y, lx: p.x, ly: p.y, t0: now, moved: false, kind: 'tap' };
     p.cap = c;
+    if (this.two) { c.cancel = true; c.kind = 'two'; return; }
     if (!panel) { c.kind = p.source === 'hand' || p.source === 'gaze' ? 'hold' : 'look'; return; }
     const a = actionEl?.dataset || {};
     if (a.key) { c.kind = 'key'; c.repeat = now + 420; os.keyboard.press(a.key); }
@@ -175,10 +219,10 @@ export class Input {
       else if (c.iframe) this.iframeTap(c, p);
     } else if (c.kind === 'scroll' && Math.abs(c.vel) > .15) this.momentum.push({ panel: c.panel, name: c.scroller.dataset.scroll, v: -c.vel * 1000, t: now });
     else if (c.kind === 'scrub') { const h = this.os.space.pick(p.x, p.y, c.panel); c.panel.app.onDrag?.(c.el.dataset.drag, h, 'end', c.el); }
-    else if (c.kind === 'move' || c.kind === 'resize') this.os.changed();
+    else if (c.kind === 'move' || c.kind === 'resize') { this.os.changed(); this.os.saveSession(); }
   }
 
-  activate(el, p) { this.os.activate(el, p); }
+  activate(el, p) { this.os.feedback.tap(); this.os.activate(el, p); }
 
   // Cross-origin page content cannot receive synthetic clicks from a web page. A native shell may provide a tap bridge.
   iframeTap(c, p) {

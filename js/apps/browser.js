@@ -47,7 +47,7 @@ export class BrowserApp extends App {
     if (id) { this.os.openApp('youtube')?.play(id); return; }
     let url; try { url = safeURL(value); } catch { this.os.toast('Хаяг эсвэл хайх үг оруулна уу.'); return; }
     if (push) { this.hist = this.hist.slice(0, this.idx + 1); this.hist.push(url); this.idx = this.hist.length - 1; }
-    this.url = url; this.status = 'Ачаалж байна…'; this.syncFrames(); this.invalidate();
+    this.url = url; this.status = 'Ачаалж байна…'; this.syncFrames(); this.invalidate(); this.os.saveSession();
   }
   pretty(u) { try { const x = new URL(u); if (x.searchParams.get('q')) return x.searchParams.get('q'); return x.hostname.replace(/^www\./, '') + (x.pathname.length > 1 ? x.pathname : ''); } catch { return u; } }
   regions() {

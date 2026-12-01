@@ -46,11 +46,12 @@ export class HomeApp extends App {
     const os = this.os, s = os.settings, t = new Date();
     return {
       title: `<span>${hhmm(t)}</span><small>${mnDate(t)}</small>`,
-      grid: Object.keys(APP_META).map(id => `<button class="app-icon" data-action="open:${id}" aria-label="${APP_META[id].title}">${iconHTML(id)}<span class="lbl">${APP_META[id].title}</span></button>`).join(''),
+      grid: Object.keys(APP_META).map((id, i) => `<button class="app-icon" style="--i:${i}" data-action="open:${id}" aria-label="${APP_META[id].title}">${iconHTML(id)}<span class="lbl">${APP_META[id].title}</span></button>`).join(''),
       row: [
         ['sys:env', s.env === 'passthrough' ? ICON.camera : ICON.env, s.env === 'passthrough' ? 'Камер' : ENVIRONMENTS[s.env].name, s.env !== 'passthrough'],
         ['sys:hands', ICON.hand, os.hands.enabled ? 'Гар · асаалттай' : 'Гар · унтраалттай', os.hands.enabled],
         ['sys:vr', ICON.vr, os.vr ? 'VR · асаалттай' : 'VR горим', os.vr],
+        ['sys:voice', ICON.mic, os.voice.listening ? 'Сонсож байна…' : 'Дуу хоолой', os.voice.listening],
         ['sys:recenter', ICON.recenter, 'Төвлөрүүлэх', false],
       ].map(([a, i, l, on]) => `<button class="chip ${on ? 'on' : ''}" data-action="${a}">${i}<span>${l}</span></button>`).join(''),
     };
@@ -60,7 +61,7 @@ export class HomeApp extends App {
 
 // Small tag-along ornament that stays just below your view and follows your heading.
 export class DockApp extends App {
-  constructor(os) { super(os, 'dock'); this.w = 700; this.h = 112; }
+  constructor(os) { super(os, 'dock'); this.w = 790; this.h = 112; }
   shell() { return '<div class="glass dock-glass" data-region="dock"></div>'; }
   follow(p) {
     const head = this.os.head, d = wrap(head.yaw - p.yaw);
@@ -72,8 +73,8 @@ export class DockApp extends App {
     const b = (a, i, l, on) => `<button class="dk ${on ? 'on' : ''}" data-action="${a}" aria-label="${l}">${i}</button>`;
     return {
       dock: b('sys:home', ICON.home, 'Нүүр', !!os.space.panels.get('home')) + b('sys:env', os.settings.env === 'passthrough' ? ICON.camera : ICON.env, 'Орчин', os.settings.env !== 'passthrough') +
-        b('sys:hands', ICON.hand, 'Гар таних', os.hands.enabled) + b('sys:recenter', ICON.recenter, 'Төвлөрүүлэх') + b('sys:vr', os.vr ? ICON.exit : ICON.vr, os.vr ? 'VR-ээс гарах' : 'VR горим', os.vr) +
-        `<span class="dk-time">${t}<small>${esc(os.hands.enabled ? os.hands.status : os.head.status)}</small></span>`,
+        b('sys:hands', ICON.hand, 'Гар таних', os.hands.enabled) + b('sys:voice', ICON.mic, 'Дуу хоолой', os.voice.listening) + b('sys:recenter', ICON.recenter, 'Төвлөрүүлэх') + b('sys:vr', os.vr ? ICON.exit : ICON.vr, os.vr ? 'VR-ээс гарах' : 'VR горим', os.vr) +
+        `<span class="dk-time">${t}<small>${esc(os.hands.enabled ? os.hands.status + (os.input.mode() === 'gaze' ? ' · харж чимхэх' : '') : os.head.status)}</small></span>`,
     };
   }
   frame(now) { if (now - (this.t || 0) > 2000) { this.t = now; this.invalidate(); } }
@@ -118,13 +119,15 @@ const ROWS = [
   ['Шилэн бүдэгрүүлэлт', 'glass', 'toggle'],
   ['Гар таних'],
   ['Гар таних', 'hands', 'toggle'],
-  ['Заагч', 'pointer', 'choice', [['hand', 'Гарын чимхэлт'], ['gaze', 'Харц + чимхэлт']]],
+  ['Заагч (VR-д автомат: харж чимхэх)', 'pointer', 'choice', [['auto', 'Автомат'], ['gaze', 'Харж чимхэх'], ['hand', 'Гараар заах']]],
   ['Чимхэлтийн мэдрэмж', 'pinch', 'choice', [['low', 'Бага'], ['normal', 'Дунд'], ['high', 'Их']]],
   ['Гарыг цонхны өмнө харуулах', 'occlusion', 'toggle'],
   ['Гарын араг яс', 'skeleton', 'toggle'],
   ['Харцаар удаан харж сонгох', 'dwell', 'toggle'],
   ['Таних давтамж', 'handHz', 'choice', [[15, '15'], [25, '25'], [30, '30']]],
   ['Систем'],
+  ['Дуу ба чичиргээ', 'sound', 'toggle'],
+  ['Дуу хоолойн хэл', 'voiceLang', 'choice', [['mn-MN', 'Монгол'], ['en-US', 'English']]],
   ['YouTube API түлхүүр', 'ytKey', 'field'],
   ['Хөгжүүлэгчийн мэдээлэл', 'debug', 'toggle'],
 ];
