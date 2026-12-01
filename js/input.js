@@ -1,0 +1,206 @@
+import { DEG, clamp, wrap, yawPitchOf } from './math.js';
+
+const ACTIONABLE = '[data-action],[data-key],[data-drag]';
+
+// One pipeline for every pointer: hand pinch, head-gaze (+ Cardboard button / dwell), mouse and touch.
+// Hover only highlights. A click is press+release without travel. Drags capture their target.
+export class Input {
+  constructor(os) {
+    this.os = os; this.pointers = new Map(); this.screenDown = false; this.momentum = [];
+    const root = os.root;
+    root.addEventListener('pointerdown', e => this.domDown(e));
+    addEventListener('pointermove', e => this.domMove(e));
+    addEventListener('pointerup', e => this.domUp(e));
+    addEventListener('pointercancel', e => this.domUp(e, true));
+    root.addEventListener('wheel', e => this.wheel(e), { passive: false });
+    root.addEventListener('contextmenu', e => e.preventDefault());
+  }
+
+  // ---------- DOM pointer events (touch / mouse / Cardboard button) ----------
+  local(e) { const eye = this.os.space.eyes[0]; return { x: e.clientX - eye.x0, y: e.clientY }; }
+  domDown(e) {
+    if (this.os.pendingPick) { const id = this.os.pendingPick; this.os.pendingPick = null; document.getElementById(id)?.click(); e.preventDefault(); return; }
+    if (this.os.vr) { // In the headset the screen tap is the Cardboard trigger: it clicks what you look at.
+      this.screenDown = true; const g = this.gaze(); if (g) { g.down = true; this.step(g, performance.now()); }
+      e.preventDefault(); return;
+    }
+    const { x, y } = this.local(e), id = 'dom' + e.pointerId;
+    const p = { id, source: e.pointerType === 'mouse' ? 'mouse' : 'touch', x, y, down: true, button: e.button };
+    this.pointers.set(id, p); this.pointers.delete('mouse-hover');
+    this.os.root.setPointerCapture?.(e.pointerId);
+    this.step(p, performance.now());
+  }
+  domMove(e) {
+    if (this.os.vr) return;
+    const { x, y } = this.local(e), p = this.pointers.get('dom' + e.pointerId);
+    if (p) { p.x = x; p.y = y; return; }
+    if (e.pointerType === 'mouse') { const h = this.pointers.get('mouse-hover') || { id: 'mouse-hover', source: 'mouse', down: false }; h.x = x; h.y = y; this.pointers.set(h.id, h); }
+  }
+  domUp(e, cancel) {
+    if (this.os.vr) { if (this.screenDown) { this.screenDown = false; const g = this.pointers.get('gaze'); if (g) { g.down = false; this.step(g, performance.now()); } } return; }
+    const p = this.pointers.get('dom' + e.pointerId); if (!p) return;
+    const { x, y } = this.local(e); p.x = x; p.y = y; p.down = false; if (cancel && p.cap) p.cap.cancel = true;
+    this.step(p, performance.now()); this.clearHover(p); this.pointers.delete(p.id);
+  }
+  wheel(e) {
+    e.preventDefault();
+    const { x, y } = this.local(e), hit = this.os.space.pick(x, y);
+    const sc = hit?.el?.closest?.('[data-scroll]');
+    if (sc && hit) this.scrollTo(hit.panel, sc.dataset.scroll, (hit.panel.app.scroll[sc.dataset.scroll] ?? sc.scrollTop) + e.deltaY);
+    else if (!hit) this.os.head.look(-e.deltaX * .002, 0);
+  }
+
+  // ---------- virtual pointers ----------
+  gaze() {
+    if (!this.os.vr && this.os.settings.pointer !== 'gaze') { this.pointers.delete('gaze'); return null; }
+    const e = this.os.space.eyes[0];
+    const g = this.pointers.get('gaze') || { id: 'gaze', source: 'gaze', down: false, x: 0, y: 0 };
+    g.x = e.w / 2; g.y = e.h / 2; this.pointers.set('gaze', g); return g;
+  }
+
+  update(now, hands) {
+    const os = this.os, gazeMode = os.settings.pointer === 'gaze';
+    const g = this.gaze();
+    const live = new Set(['gaze']);
+    for (const h of hands) {
+      if (!h.cursor) continue;
+      if (gazeMode) continue;
+      const id = 'hand:' + h.side; live.add(id);
+      const p = this.pointers.get(id) || { id, source: 'hand', down: false };
+      p.x = h.cursor.x; p.y = h.cursor.y; p.down = h.gesture.pinching; p.hand = h;
+      this.pointers.set(id, p);
+    }
+    if (g) g.down = this.screenDown || (gazeMode && hands.some(h => h.gesture.pinching));
+    for (const p of [...this.pointers.values()]) {
+      if (p.source === 'hand' && !live.has(p.id)) { if (p.cap) p.cap.cancel = true; p.down = false; this.step(p, now); this.clearHover(p); this.pointers.delete(p.id); continue; }
+      this.step(p, now);
+    }
+    this.runMomentum(now);
+  }
+
+  step(p, now) {
+    const sp = this.os.space;
+    const hit = sp.pick(p.x, p.y); p.hit = hit;
+    if (p.down && !p.wasDown) this.press(p, hit, now);
+    else if (p.down && p.cap) this.drag(p, now);
+    else if (!p.down && p.wasDown) this.release(p, now);
+    p.wasDown = p.down;
+    const target = p.cap?.el || hit?.el?.closest?.(ACTIONABLE) || null;
+    this.setHover(p, target, hit);
+    if (p.source === 'gaze' && this.os.settings.dwell && !p.down) this.dwell(p, target, now);
+  }
+
+  setHover(p, el, hit) {
+    const panel = hit?.panel || p.cap?.panel || null;
+    if (p.hoverPanel !== panel) { p.hoverPanel?.els.forEach(e => e.classList.remove('hovered')); panel?.els.forEach(e => e.classList.add('hovered')); p.hoverPanel = panel; }
+    if (p.hoverEl === el) return;
+    this.clearHover(p, true);
+    p.hoverEl = el; p.hoverTwins = el ? this.os.space.twins(el) : [];
+    p.hoverTwins.forEach(t => t.classList.add('hov'));
+  }
+  clearHover(p, keepPanel) {
+    p.hoverTwins?.forEach(t => t.classList.remove('hov')); p.hoverTwins = []; p.hoverEl = null;
+    if (!keepPanel) { p.hoverPanel?.els.forEach(e => e.classList.remove('hovered')); p.hoverPanel = null; }
+  }
+
+  dwell(p, target, now) {
+    if (!target || target !== p.dwellEl) { p.dwellEl = target; p.dwellStart = now; p.dwellProgress = 0; return; }
+    p.dwellProgress = clamp((now - p.dwellStart) / 1300, 0, 1);
+    if (p.dwellProgress >= 1) { p.dwellStart = now + 900; p.dwellProgress = 0; this.activate(target, p); }
+  }
+
+  rayAngles(p) { return yawPitchOf(this.os.space.ray(p.x, p.y)); }
+
+  press(p, hit, now) {
+    const os = this.os, el = hit?.el, panel = hit?.panel || null;
+    if (panel) os.space.focus(panel);
+    const actionEl = el?.closest?.(ACTIONABLE) || null;
+    const c = { panel, el: actionEl, iframe: el?.tagName === 'IFRAME' ? el : null, scroller: el?.closest?.('[data-scroll]') || null, u0: hit?.u, v0: hit?.v, x0: p.x, y0: p.y, lx: p.x, ly: p.y, t0: now, moved: false, kind: 'tap' };
+    p.cap = c;
+    if (!panel) { c.kind = p.source === 'hand' || p.source === 'gaze' ? 'hold' : 'look'; return; }
+    const a = actionEl?.dataset || {};
+    if (a.key) { c.kind = 'key'; c.repeat = now + 420; os.keyboard.press(a.key); }
+    else if (a.action === 'win.move') { const r = this.rayAngles(p); Object.assign(c, { kind: 'move', ry: r.yaw, rp: r.pitch, py: panel.yaw, pp: panel.pitch, pd: panel.dist, size0: p.hand?.palmPx }); }
+    else if (a.action === 'win.resize') { c.kind = 'resize'; c.s0 = panel.scale; }
+    else if (a.drag) { c.kind = 'scrub'; panel.app.onDrag?.(a.drag, hit, 'start', actionEl); }
+    if (actionEl) os.space.twins(actionEl).forEach(t => t.classList.add('press'));
+  }
+
+  drag(p, now) {
+    const os = this.os, c = p.cap, sp = os.space, dx = p.x - c.x0, dy = p.y - c.y0;
+    if (!c.moved && Math.hypot(dx, dy) > (p.source === 'hand' ? 22 : 9)) c.moved = true;
+    switch (c.kind) {
+      case 'look': {
+        const f = sp.eyes[0].f; os.head.look((p.x - c.lx) / f, (p.y - c.ly) / f); break;
+      }
+      case 'hold':
+        p.holdProgress = c.moved || c.done ? 0 : clamp((now - c.t0 - 150) / 600, 0, 1);
+        if (p.holdProgress >= 1 && !c.done) { c.done = true; p.holdProgress = 0; os.toggleHome(); }
+        break;
+      case 'move': {
+        const r = this.rayAngles(p), pn = c.panel;
+        pn.yaw = c.py + wrap(r.yaw - c.ry); pn.pitch = sp.clampPitch(c.pp + (r.pitch - c.rp));
+        // Bringing the hand towards the camera makes it larger: pull the window closer (and push away).
+        if (p.hand && c.size0 && p.hand.palmPx) {
+          const k = c.size0 / p.hand.palmPx, target = clamp(c.pd * Math.pow(k, 1.6), .7, 5);
+          if (Math.abs(k - 1) > .1) pn.dist += (target - pn.dist) * .2;
+        }
+        break;
+      }
+      case 'resize': c.panel.scale = clamp(c.s0 * Math.exp((dx + dy) / 380), c.panel.app.minScale || .00045, c.panel.app.maxScale || .0024); break;
+      case 'scrub': { const h = sp.pick(p.x, p.y, c.panel); if (h) c.panel.app.onDrag?.(c.el.dataset.drag, h, 'move', c.el); break; }
+      case 'key':
+        if (c.el?.dataset.key === 'back' && now > c.repeat) { c.repeat = now + 70; os.keyboard.press('back'); }
+        break;
+      case 'tap':
+        if (c.moved && c.scroller) { c.kind = 'scroll'; c.st0 = c.panel.app.scroll[c.scroller.dataset.scroll] ?? c.scroller.scrollTop; c.vel = 0; c.lastV = c.v0; c.lastT = now; }
+        break;
+      case 'scroll': {
+        const h = sp.pick(p.x, p.y, c.panel); if (!h) break;
+        const name = c.scroller.dataset.scroll;
+        this.scrollTo(c.panel, name, c.st0 - (h.v - c.v0));
+        const dt = Math.max(1, now - c.lastT); c.vel = c.vel * .6 + ((h.v - c.lastV) / dt) * .4; c.lastV = h.v; c.lastT = now;
+        break;
+      }
+    }
+    c.lx = p.x; c.ly = p.y;
+  }
+
+  release(p, now) {
+    const c = p.cap; p.cap = null; p.holdProgress = 0; if (!c) return;
+    if (c.el) this.os.space.twins(c.el).forEach(t => t.classList.remove('press'));
+    if (c.cancel) return;
+    if (c.kind === 'tap' && !c.moved) {
+      if (c.el) this.activate(c.el, p);
+      else if (c.iframe) this.iframeTap(c, p);
+    } else if (c.kind === 'scroll' && Math.abs(c.vel) > .15) this.momentum.push({ panel: c.panel, name: c.scroller.dataset.scroll, v: -c.vel * 1000, t: now });
+    else if (c.kind === 'scrub') { const h = this.os.space.pick(p.x, p.y, c.panel); c.panel.app.onDrag?.(c.el.dataset.drag, h, 'end', c.el); }
+    else if (c.kind === 'move' || c.kind === 'resize') this.os.changed();
+  }
+
+  activate(el, p) { this.os.activate(el, p); }
+
+  // Cross-origin page content cannot receive synthetic clicks from a web page. A native shell may provide a tap bridge.
+  iframeTap(c, p) {
+    const bridge = window.IhmuukinNative;
+    if (bridge?.tap) {
+      for (const e of this.os.space.active) { const s = this.os.space.screenPoint(c.panel, c.u0, c.v0, e.i); if (s) bridge.tap(s.x, s.y); }
+      return;
+    }
+    this.os.hint('iframe', 'Вэб хуудсан доторх холбоосыг дэлгэцэн дээр хуруугаараа дарна уу. Чимхээд чирвэл гүйлгэнэ.');
+  }
+
+  scrollTo(panel, name, top) {
+    const els = panel.els.map(e => e.querySelector(`[data-scroll="${name}"]`)).filter(Boolean); if (!els.length) return;
+    const max = Math.max(0, els[0].scrollHeight - els[0].clientHeight);
+    top = clamp(top, 0, max); panel.app.scroll[name] = top; els.forEach(e => { e.scrollTop = top; });
+  }
+  runMomentum(now) {
+    this.momentum = this.momentum.filter(m => {
+      const dt = Math.min(.05, (now - m.t) / 1000); m.t = now; if (!this.os.space.panels.has(m.panel.id)) return false;
+      const cur = m.panel.app.scroll[m.name] ?? 0; this.scrollTo(m.panel, m.name, cur + m.v * dt); m.v *= Math.pow(.05, dt);
+      return Math.abs(m.v) > 25;
+    });
+  }
+  primary() { return [...this.pointers.values()].find(p => p.source === 'hand') || this.pointers.get('gaze') || null; }
+}

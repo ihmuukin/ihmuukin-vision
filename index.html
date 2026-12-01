@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="mn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#05070c">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="description" content="Утсаа VR шил болгох орон зайн систем: хөвөгч цонх, бүтэн гар таних, дэлгэцийн товчлуур.">
+<title>IHMUUKIN Vision</title>
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<main id="space" aria-label="IHMUUKIN Vision орон зай">
+  <div id="eyes"></div>
+  <div id="divider" aria-hidden="true"></div>
+</main>
+
+<section id="start" aria-labelledby="start-title">
+  <div class="start-card">
+    <div class="start-mark" aria-hidden="true">ıv</div>
+    <h1 id="start-title">IHMUUKIN Vision</h1>
+    <p>Утсаа VR шилэнд хийгээд орон зайд хөвөх цонхнуудыг гараараа удирдана. Камер ба гар таних зөвхөн энэ утсан дээр ажиллана.</p>
+    <button id="start-vr" class="start-btn primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 8.5C3 7.1 4.1 6 5.5 6h13C19.9 6 21 7.1 21 8.5v6c0 1.4-1.1 2.5-2.5 2.5H15l-1.7-2.4a1.6 1.6 0 0 0-2.6 0L9 17H5.5C4.1 17 3 15.9 3 14.5z"/></svg>VR горим · Cardboard</button>
+    <button id="start-screen" class="start-btn">Дэлгэцээр үзэх</button>
+    <label class="start-opt"><input type="checkbox" id="start-hands" checked> Гар таних асаах</label>
+    <ul class="start-tips">
+      <li><b>Чимхэх</b>Эрхий + долоовор = дарах</li>
+      <li><b>Чимхээд чирэх</b>Цонх зөөх, гүйлгэх</li>
+      <li><b>Хоосон зайд барих</b>Нүүр цэс нээх</li>
+    </ul>
+  </div>
+</section>
+
+<div id="rotate" hidden>Утсаа хэвтээ эргүүлж VR шилэнд хийнэ үү</div>
+<input id="file-photos" type="file" accept="image/*" multiple hidden>
+<input id="file-video" type="file" accept="video/*" hidden>
+<script type="module" src="./app.js"></script>
+</body>
+</html>

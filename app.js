@@ -1,0 +1,207 @@
+import { DEG, clamp, lerp } from './js/math.js';
+import { Head } from './js/head.js';
+import { Space } from './js/space.js';
+import { Camera, HandTracker } from './js/camera.js';
+import { Input } from './js/input.js';
+import { HandViz } from './js/handviz.js';
+import { Environment } from './js/environment.js';
+import { Keyboard } from './js/keyboard.js';
+import { HomeApp, DockApp, ClockApp, EnvApp, SettingsApp, NotesApp, PhotosApp } from './js/apps/base.js';
+import { BrowserApp } from './js/apps/browser.js';
+import { YouTubeApp, CinemaApp } from './js/apps/media.js';
+import { videoID } from './js/core.js';
+
+const $ = s => document.querySelector(s);
+const KEY = 'ihmuukin.vision.v5';
+const DEFAULTS = { env: 'passthrough', ipd: 63, depth: 1, lensShift: 0, camFov: 66, zoom: 1, winDist: 1.9, glass: true, hands: true, pointer: 'hand', pinch: 'normal', occlusion: true, skeleton: false, dwell: false, handHz: 25, smoothing: 2, bgDepth: 4, debug: false, ytKey: '' };
+
+class VisionOS {
+  constructor() {
+    this.settings = { ...DEFAULTS };
+    try { Object.assign(this.settings, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { }
+    this.vr = false; this.dim = 0; this.dimNow = 0; this.root = $('#space'); this.hints = new Set();
+    this.head = new Head(); this.space = new Space(this, $('#eyes')); this.camera = new Camera(this); this.hands = new HandTracker(this);
+    this.handviz = new HandViz(this); this.env = new Environment(this); this.keyboard = new Keyboard(this); this.input = new Input(this);
+    this.apps = { browser: new BrowserApp(this), youtube: new YouTubeApp(this), cinema: new CinemaApp(this), photos: new PhotosApp(this), notes: new NotesApp(this), clock: new ClockApp(this), env: new EnvApp(this), settings: new SettingsApp(this) };
+    this.homeApp = new HomeApp(this); this.dockApp = new DockApp(this);
+    this.applyClasses(); this.layout();
+    addEventListener('resize', () => this.layout()); addEventListener('orientationchange', () => setTimeout(() => this.layout(), 200));
+    addEventListener('keydown', e => this.key(e));
+    addEventListener('message', e => this.apps.youtube.onMessage(e));
+    document.addEventListener('visibilitychange', () => this.visibility());
+    addEventListener('pagehide', () => { this.camera.stop(); this.hands.worker?.terminate(); });
+    $('#start-vr').onclick = () => this.start(true);
+    $('#start-screen').onclick = () => this.start(false);
+    $('#start-hands').checked = this.settings.hands;
+    this.share = this.readShare();
+    this.fps = 60; this.frames = 0; this.fpsT = performance.now(); this.slow = 0;
+    requestAnimationFrame(t => this.frame(t));
+  }
+
+  // ---------- lifecycle ----------
+  async start(vr) {
+    $('#start').hidden = true; document.body.classList.add('started');
+    const touch = matchMedia('(pointer: coarse)').matches;
+    if (vr || touch) { try { await document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }); } catch { } }
+    if (vr) { try { await screen.orientation?.lock?.('landscape'); } catch { } }
+    this.head.enable();
+    this.setVR(vr, true);
+    this.space.add({ id: 'dock', kind: 'dock', app: this.dockApp, w: this.dockApp.w, h: this.dockApp.h, scale: .00085, dist: 1.25, layer: 1, yaw: 0, pitch: -17.5 * DEG });
+    this.openHome();
+    const camOK = await this.camera.start();
+    if (!camOK) { this.toast('Камер нээгдсэнгүй — орчин горимд шилжлээ. HTTPS болон камерын зөвшөөрлийг шалгана уу.'); if (this.settings.env === 'passthrough') this.setSetting('env', 'night'); }
+    this.settings.hands = $('#start-hands').checked; this.save();
+    if (camOK && this.settings.hands) this.hands.enable();
+    if (this.share) { const s = this.share; this.share = null; setTimeout(() => this.openShared(s), 600); }
+    this.changed();
+  }
+  readShare() {
+    const q = new URLSearchParams(location.search), text = [q.get('url'), q.get('text'), q.get('title')].filter(Boolean).join(' ');
+    const m = text.match(/https?:\/\/\S+/); return m ? m[0] : null;
+  }
+  openShared(url) { const id = videoID(url); if (id) this.openApp('youtube').play(id); else this.openApp('browser').navigate(url); }
+  visibility() {
+    if (document.hidden) { this.resume = { cam: !!this.camera.stream, hands: this.hands.enabled }; this.hands.disable(); this.camera.stop(); this.apps.cinema.video.pause(); }
+    else if (this.resume) { const r = this.resume; this.resume = null; if (r.cam) this.camera.start().then(ok => { if (ok && r.hands) this.hands.enable(); }); }
+  }
+  layout() { this.space.layout(); this.handviz.resize(); $('#rotate').hidden = !(this.vr && innerWidth < innerHeight); }
+  applyClasses() {
+    const b = document.body.classList;
+    b.toggle('vr', this.vr); b.toggle('lite', !this.settings.glass || this.autoLite);
+  }
+
+  setVR(on, silent) {
+    this.vr = !!on; this.applyClasses(); this.layout();
+    if (on) { this.head.enable(); this.camera.attach(); if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().then(() => screen.orientation?.lock?.('landscape')).catch(() => { }); }
+    for (const a of Object.values(this.apps)) a.onVR?.(on);
+    if (!silent) this.toast(on ? 'VR горим · утсаа VR шилэнд хэвтээ байрлуулна уу' : 'Дэлгэцийн горим');
+    this.changed();
+  }
+
+  // ---------- windows ----------
+  openApp(id) {
+    const app = this.apps[id]; if (!app) return null;
+    let p = this.space.panels.get(id);
+    if (p) { this.space.focus(p); if (Math.abs(Math.atan2(Math.sin(p.yaw - this.head.yaw), Math.cos(p.yaw - this.head.yaw))) > 45 * DEG) { p.yaw = this.head.yaw; p.pitch = clamp(this.head.pitch, -.3, .3); } }
+    else {
+      const pitch = clamp(this.head.pitch, -18 * DEG, 18 * DEG) + 2 * DEG, spot = this.space.freeSpot(this.head.yaw, pitch, app.w, this.settings.winDist);
+      p = this.space.add({ id, kind: 'window', app, w: app.w, h: app.h, chrome: 76, scale: .001, dist: spot.dist, pitch, yaw: spot.yaw });
+      app.onOpen?.();
+    }
+    this.closeHome(); return app;
+  }
+  closePanel(p) {
+    if (!p) return;
+    if (this.keyboard.target?.app === p.app) this.keyboard.close();
+    p.app.onClose?.(); this.space.remove(p); this.changed();
+  }
+  openHome() {
+    if (this.space.panels.get('home')) return;
+    this.space.add({ id: 'home', kind: 'home', app: this.homeApp, w: this.homeApp.w, h: this.homeApp.h, scale: .00092, dist: 1.6, layer: 1, yaw: this.head.yaw, pitch: clamp(this.head.pitch, -15 * DEG, 15 * DEG) + 3 * DEG });
+    this.dockApp.invalidate();
+  }
+  closeHome() { const p = this.space.panels.get('home'); if (p) { this.space.remove(p); this.dockApp.invalidate(); } }
+  toggleHome() { this.space.panels.get('home') ? this.closeHome() : this.openHome(); }
+  arrange() {
+    const wins = [...this.space.panels.values()].filter(p => p.kind === 'window'); const n = wins.length;
+    wins.forEach((p, i) => { p.yaw = this.head.yaw + (i - (n - 1) / 2) * 36 * DEG; p.pitch = 0; p.dist = this.settings.winDist; p.scale = .001; });
+  }
+
+  // ---------- actions ----------
+  activate(el, pointer) {
+    const action = el.dataset.action; if (!action) return;
+    const pEl = el.closest('[data-panel]'), panel = pEl && this.space.panels.get(pEl.dataset.panel);
+    if (action === 'win.close') return this.closePanel(panel);
+    if (action === 'focus') { panel?.app.onFocus?.(el.dataset.field); return this.keyboard.open(panel.app, el.dataset.field); }
+    if (action.startsWith('open:')) return this.openApp(action.slice(5));
+    if (action.startsWith('sys:')) return this.system(action.slice(4));
+    panel?.app.onAction?.(action, el.dataset, { pointer, el });
+  }
+  system(cmd) {
+    if (cmd === 'home') this.toggleHome();
+    else if (cmd === 'recenter') { this.head.recenter(); this.toast('Төвлөрүүллээ · цонхнууд таны урд'); }
+    else if (cmd === 'arrange') this.arrange();
+    else if (cmd === 'vr') this.setVR(!this.vr);
+    else if (cmd === 'env') this.setSetting('env', this.settings.env === 'passthrough' ? (this.lastEnv || 'night') : 'passthrough');
+    else if (cmd === 'hands') {
+      if (this.hands.enabled) { this.hands.disable(); this.settings.hands = false; this.save(); }
+      else { this.settings.hands = true; this.save(); this.hands.enable().then(() => this.changed()); }
+    }
+    this.changed();
+  }
+  setSetting(k, v) {
+    if (k === 'env' && v !== 'passthrough') this.lastEnv = v;
+    this.settings[k] = v; this.save(); this.applyClasses();
+    if (k === 'winDist') for (const p of this.space.panels.values()) if (p.kind === 'window') p.dist = v;
+    this.changed();
+  }
+  save() { try { localStorage.setItem(KEY, JSON.stringify(this.settings)); } catch { } }
+  changed() { this.apps.settings.invalidate(); this.apps.env.invalidate(); this.homeApp.invalidate(); this.dockApp.invalidate(); }
+  setDim(v) { this.dim = v; }
+  pickFile(id, pointer) {
+    // File choosers need a real screen touch (browser security). A Cardboard button press counts.
+    if (navigator.userActivation && !navigator.userActivation.isActive) { this.toast('Файл сонгохын тулд дэлгэцэнд нэг хүрнэ үү (эсвэл VR шилний товч).'); this.pendingPick = id; return; }
+    document.getElementById(id).click();
+  }
+  toast(msg) {
+    clearTimeout(this.toastTimer);
+    for (const e of this.space.eyes) { e.toast.textContent = msg; e.toast.classList.add('show'); }
+    this.toastTimer = setTimeout(() => this.space.eyes.forEach(e => e.toast.classList.remove('show')), 4200);
+  }
+  hint(key, msg) { if (this.hints.has(key)) return; this.hints.add(key); this.toast(msg); }
+
+  key(e) {
+    if (this.keyboard.physical(e)) { e.preventDefault(); return; }
+    if (!document.body.classList.contains('started')) return;
+    const k = e.key.toLowerCase();
+    if (k === 'escape') { if (this.vr) this.setVR(false); }
+    else if (k === 'h') this.toggleHome();
+    else if (k === 'r') this.system('recenter');
+    else if (k === 'v') this.setVR(!this.vr);
+    else if (k === 'arrowleft') this.head.look(.08, 0); else if (k === 'arrowright') this.head.look(-.08, 0);
+    else if (k === 'arrowup') this.head.look(0, .06); else if (k === 'arrowdown') this.head.look(0, -.06);
+  }
+
+  // ---------- frame loop ----------
+  frame(now) {
+    this.head.update();
+    this.hands.update(now);
+    const hands = this.hands.enabled ? this.hands.active(now) : [];
+    const eye0 = this.space.eyes[0];
+    for (const h of hands) {
+      h.eyePts = h.points.map(p => this.camera.toEye(p, eye0));
+      const raw = { x: (h.eyePts[4].x + h.eyePts[8].x) / 2, y: (h.eyePts[4].y + h.eyePts[8].y) / 2 }, g = h.gesture;
+      // The pinch point is the cursor; it is held still while the fingers close so the target cannot slip.
+      const hold = g.phase === 'Pinch candidate' || (g.pinching && now - g.pressTime < 140);
+      if (!h.cursor) h.cursor = raw; else if (!hold) h.cursor = { x: lerp(h.cursor.x, raw.x, .55), y: lerp(h.cursor.y, raw.y, .55) };
+      h.palmPx = Math.hypot(h.eyePts[5].x - h.eyePts[17].x, h.eyePts[5].y - h.eyePts[17].y);
+    }
+    this.space.render();
+    this.input.update(now, hands);
+    for (const p of this.space.panels.values()) p.app.frame?.(now);
+    if (this.keyboard.dirty && this.space.panels.get('keyboard')) { this.keyboard.dirty = false; this.space.paint(this.space.panels.get('keyboard')); }
+    this.env.draw();
+    this.dimNow += (this.dim - this.dimNow) * .08;
+    for (const e of this.space.active) { const o = this.dimNow.toFixed(3); if (e.dim.style.opacity !== o) e.dim.style.opacity = o; }
+    const pointers = [...this.input.pointers.values()].filter(p => p.source !== 'mouse' && p.source !== 'touch');
+    this.handviz.draw(now, hands, pointers);
+    this.stats(now, hands);
+    requestAnimationFrame(t => this.frame(t));
+  }
+  stats(now, hands) {
+    this.frames++;
+    if (now - this.fpsT < 1000) return;
+    this.fps = this.frames * 1000 / (now - this.fpsT); this.frames = 0; this.fpsT = now;
+    if (document.body.classList.contains('started') && this.settings.glass && !this.autoLite) {
+      this.slow = this.fps < 24 ? this.slow + 1 : 0;
+      if (this.slow >= 4) { this.autoLite = true; this.applyClasses(); this.toast('Хурд сайжруулахын тулд шилэн эффектийг хөнгөрүүллээ.'); }
+    }
+    if (this.fps < 26 && this.settings.handHz > 15) this.hands.cap = 15;
+    const dbg = this.settings.debug ? [`${this.fps.toFixed(0)} FPS · гар ${this.hands.fps.toFixed(0)} Hz · ${this.vr ? 'VR' : 'mono'} · f=${this.space.eyes[0].f.toFixed(0)}`, this.head.status + ` · yaw ${(this.head.yaw / DEG).toFixed(0)}° pitch ${(this.head.pitch / DEG).toFixed(0)}°`, 'Гар: ' + this.hands.status, ...hands.map(h => `${h.side}: ${h.gesture.phase} · pinch ${h.ratio.toFixed(2)}`)].join('\n') : '';
+    for (const e of this.space.eyes) { const el = e.el.querySelector('.dbg'); if (el && el.textContent !== dbg) el.textContent = dbg; }
+  }
+}
+
+const os = new VisionOS();
+// Local development hook only (used by tests/browser-smoke.cjs); not exposed on deployed hosts.
+if (['localhost', '127.0.0.1'].includes(location.hostname)) window.__vision = os;
