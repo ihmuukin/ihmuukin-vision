@@ -26,7 +26,8 @@ export class App {
     return `<div class="field ${focused ? 'focused' : ''}" data-action="focus" data-field="${name}">${ICON.search}<span class="fv">${v ? esc(v) : `<span class="ph">${esc(placeholder)}</span>`}${focused ? '<i class="caret"></i>' : ''}</span></div>`;
   }
   shell(eye, p) {
-    return `<div class="glass" style="width:${p.w}px;height:${p.h}px"><div class="body app-${this.id}">${this.layout(eye)}</div></div>
+    // .edge: an invisible grab margin around the glass — pinch any edge or corner to move the window.
+    return `<div class="edge" data-action="win.move" aria-label="Зөөх" style="width:${p.w + 88}px;height:${p.h + 88}px"></div><div class="glass" style="width:${p.w}px;height:${p.h}px"><div class="body app-${this.id}">${this.layout(eye)}</div></div>
       <div class="chrome" style="top:${p.h + 14}px"><button class="ctl close" data-action="win.close" aria-label="Хаах">${ICON.close}</button><div class="grab" data-action="win.move" aria-label="Зөөх"></div><span class="ctl spacer"></span></div>
       <div class="resize" data-action="win.resize" aria-label="Хэмжээ өөрчлөх" style="left:${p.w - 46}px;top:${p.h - 46}px"></div>`;
   }
@@ -66,7 +67,7 @@ export class DockApp extends App {
   follow(p) {
     const head = this.os.head, d = wrap(head.yaw - p.yaw);
     if (Math.abs(d) > 16 * DEG || this.chase) { this.chase = Math.abs(d) > 2 * DEG; p.yaw += d * .08; }
-    p.pitch = this.os.vr ? -25 * DEG : -16.5 * DEG;
+    p.pitch = this.os.vr ? -31 * DEG : -16.5 * DEG;
   }
   regions() {
     const os = this.os, t = hhmm();
@@ -121,9 +122,9 @@ const ROWS = [
   ['Гар таних'],
   ['Гар таних', 'hands', 'toggle'],
   ['Гар таних GPU-ээр (хурдан)', 'handGPU', 'toggle'],
-  ['Заагч (VR-д автомат: харж чимхэх)', 'pointer', 'choice', [['auto', 'Автомат'], ['gaze', 'Харж чимхэх'], ['hand', 'Гараар заах']]],
+  ['Заагч', 'pointer', 'choice', [['auto', 'Чимхсэн газар'], ['gaze', 'Харж чимхэх']]],
   ['Чимхэлтийн мэдрэмж', 'pinch', 'choice', [['low', 'Бага'], ['normal', 'Дунд'], ['high', 'Их']]],
-  ['Гарыг цонхны өмнө харуулах', 'occlusion', 'toggle'],
+  ['Бодит гарыг цонхны өмнө (камер горимд)', 'occlusion', 'toggle'],
   ['Гарын араг яс', 'skeleton', 'toggle'],
   ['Харцаар удаан харж сонгох', 'dwell', 'toggle'],
   ['Таних давтамж', 'handHz', 'choice', [[15, '15'], [24, '24'], [30, '30']]],

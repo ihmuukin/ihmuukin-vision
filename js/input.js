@@ -51,8 +51,9 @@ export class Input {
   }
 
   // ---------- virtual pointers ----------
-  // Effective targeting mode. "auto": look + pinch in the headset (visionOS style), hand pointer on a plain screen.
-  mode() { const m = this.os.settings.pointer; return m === 'auto' || !m ? (this.os.vr ? 'gaze' : 'hand') : m; }
+  // Effective targeting mode. "auto" = the hand: a pinch presses exactly where the fingers meet.
+  // "gaze" (look + pinch, visionOS style) stays available in Settings.
+  mode() { const m = this.os.settings.pointer; return m === 'gaze' ? 'gaze' : 'hand'; }
   gaze() {
     if (!this.os.vr && this.mode() !== 'gaze') { const g = this.pointers.get('gaze'); if (g) { this.clearHover(g); this.pointers.delete('gaze'); } return null; }
     const e = this.os.space.eyes[0];
@@ -84,6 +85,8 @@ export class Input {
       g.x = x; g.y = y;
       const up = { low: .36, normal: .42, high: .48 }[os.settings.pinch] || .42;
       g.close = gazeMode ? Math.max(0, ...hands.map(h => clamp((up - h.ratio) / .3, 0, 1))) : 0;
+      // With hands in view the head reticle stays quiet (no hover, not drawn); it still serves the Cardboard button.
+      g.passive = !gazeMode && hands.length > 0 && !this.screenDown && !g.cap;
     }
     this.twoHands(hands);
     for (const p of [...this.pointers.values()]) {
@@ -101,7 +104,8 @@ export class Input {
     if (!this.two) {
       // The window between your hands (or, in look mode, the one you look at); else whichever a hand points at.
       const g = this.pointers.get('gaze'), mid = this.mode() === 'gaze' && g ? g.hit : this.os.space.pick((a.cursor.x + b.cursor.x) / 2, (a.cursor.y + b.cursor.y) / 2);
-      const panel = [mid?.panel, ...[...this.pointers.values()].map(p => p.cap?.panel || p.hit?.panel)].find(p => p && p.kind === 'window');
+      const focused = [...this.os.space.panels.values()].filter(p => p.kind === 'window' && !p.closing && p.m[0]?.ok).sort((a, b) => b.focus - a.focus)[0];
+      const panel = [mid?.panel, ...[...this.pointers.values()].map(p => p.cap?.panel || p.hit?.panel), focused].find(p => p && p.kind === 'window');
       if (!panel) return;
       for (const p of this.pointers.values()) if (p.cap) { p.cap.cancel = true; p.cap.kind = 'two'; }
       this.two = { panel, d0: Math.max(30, d), s0: panel.scale };
@@ -112,6 +116,7 @@ export class Input {
 
   step(p, now) {
     const sp = this.os.space;
+    if (p.passive && !p.down && !p.wasDown) { if (p.hoverEl || p.hoverPanel) this.clearHover(p); p.hit = null; return; }
     const hit = sp.pick(p.x, p.y); p.hit = hit;
     if (p.down && !p.wasDown) this.press(p, hit, now);
     else if (p.down && p.cap) this.drag(p, now);
@@ -167,6 +172,10 @@ export class Input {
     else if (a.action === 'win.move') { const r = this.rayAngles(p); Object.assign(c, { kind: 'move', ry: r.yaw, rp: r.pitch, py: panel.yaw, pp: panel.pitch, pd: panel.dist, size0: p.hand?.palmPx }); }
     else if (a.action === 'win.resize') { c.kind = 'resize'; c.s0 = panel.scale; }
     else if (a.drag) { c.kind = 'scrub'; panel.app.onDrag?.(a.drag, hit, 'start', actionEl); }
+    else if (!actionEl && !c.iframe && !c.scroller && panel.kind === 'window') {
+      // Pinch on a window's empty area (title, background, margins): drag to move it.
+      const r = this.rayAngles(p); Object.assign(c, { kind: 'body', ry: r.yaw, rp: r.pitch, py: panel.yaw, pp: panel.pitch, pd: panel.dist, size0: p.hand?.palmPx });
+    }
     if (actionEl) os.space.twins(actionEl).forEach(t => t.classList.add('press'));
   }
 
@@ -181,6 +190,7 @@ export class Input {
         p.holdProgress = c.moved || c.done ? 0 : clamp((now - c.t0 - 150) / 600, 0, 1);
         if (p.holdProgress >= 1 && !c.done) { c.done = true; p.holdProgress = 0; os.toggleHome(); }
         break;
+      case 'body': if (!c.moved) break; c.kind = 'move'; // falls through once the pinch travels
       case 'move': {
         const r = this.rayAngles(p), pn = c.panel;
         pn.yaw = c.py + wrap(r.yaw - c.ry); pn.pitch = sp.clampPitch(c.pp + (r.pitch - c.rp));

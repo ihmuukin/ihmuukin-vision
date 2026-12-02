@@ -10,10 +10,10 @@ export class Space {
     this.os = os; this.root = root; this.panels = new Map(); this.eyes = []; this.seq = 0;
     for (let i = 0; i < 2; i++) {
       const el = document.createElement('div'); el.className = 'eye'; el.dataset.eye = i;
-      el.innerHTML = '<video class="cam" muted playsinline autoplay disablepictureinpicture></video><canvas class="env"></canvas><div class="dim"></div><div class="stage"></div><canvas class="occ"></canvas><canvas class="fx"></canvas><div class="hud"><div class="toast" role="status" aria-live="polite"></div><pre class="dbg"></pre></div>';
+      el.innerHTML = '<video class="cam" muted playsinline autoplay disablepictureinpicture></video><canvas class="camc"></canvas><canvas class="env"></canvas><div class="dim"></div><div class="stage"></div><canvas class="occ"></canvas><canvas class="fx"></canvas><div class="hud"><div class="toast" role="status" aria-live="polite"></div><pre class="dbg"></pre></div>';
       root.append(el);
       const q = s => el.querySelector(s);
-      this.eyes.push({ i, el, video: q('.cam'), env: q('.env'), dim: q('.dim'), stage: q('.stage'), occ: q('.occ'), fx: q('.fx'), toast: q('.toast'), w: 1, h: 1, f: 1000, ox: 0, oy: 0, x0: 0, lens: 0, dBg: 0, pos: [0, 0, 0] });
+      this.eyes.push({ i, el, video: q('.cam'), camc: q('.camc'), env: q('.env'), dim: q('.dim'), stage: q('.stage'), occ: q('.occ'), fx: q('.fx'), toast: q('.toast'), w: 1, h: 1, f: 1000, ox: 0, oy: 0, x0: 0, lens: 0, dBg: 0, pos: [0, 0, 0] });
     }
   }
   get active() { return this.os.vr ? this.eyes : [this.eyes[0]]; }
@@ -26,6 +26,7 @@ export class Space {
       e.el.style.left = e.x0 + 'px'; e.el.style.width = e.w + 'px'; e.el.hidden = !(vr || i === 0);
       for (const c of [e.occ, e.fx]) { c.width = Math.round(e.w * dpr); c.height = Math.round(e.h * dpr); }
       e.env.width = Math.round(e.w); e.env.height = Math.round(e.h);
+      const cd = Math.min(devicePixelRatio || 1, 2); e.camc.width = Math.round(e.w * cd); e.camc.height = Math.round(e.h * cd); e.camKey = '';
       e.stage.style.perspective = '1000px';
     });
   }
@@ -47,8 +48,21 @@ export class Space {
       e.dBg = vr ? (e.i ? -1 : 1) * half * e.f / s.bgDepth : 0;
       const persp = e.f.toFixed(2) + 'px|' + e.ox.toFixed(1) + 'px ' + e.oy.toFixed(1) + 'px';
       if (e.__p !== persp) { e.__p = persp; const [a, b] = persp.split('|'); e.stage.style.perspective = a; e.stage.style.perspectiveOrigin = b; }
-      const bg = `translateX(${(e.lens + e.dBg).toFixed(1)}px) scale(${s.zoom})${cam.mirror ? ' scaleX(-1)' : ''}`;
-      if (e.__bg !== bg) { e.__bg = bg; e.video.style.transform = bg; }
+    }
+    this.drawCamera();
+  }
+  // Passthrough is painted into a canvas per eye from the single camera <video>. Some Android WebViews
+  // show a camera <video> as black (two elements on one stream, transformed video layers); canvas draws work.
+  drawCamera() {
+    const os = this.os, cam = os.camera, s = os.settings, v = cam.video, show = cam.ready && s.env === 'passthrough';
+    for (const e of this.active) {
+      const shift = e.lens + e.dBg, key = show ? v.currentTime + '|' + shift.toFixed(1) + '|' + e.camc.width + '|' + s.zoom + '|' + cam.mirror : 'off';
+      if (e.camKey === key) continue; e.camKey = key;
+      const c = e.camc.getContext('2d', { alpha: false }), d = e.camc.width / e.w;
+      c.setTransform(d, 0, 0, d, 0, 0); c.fillStyle = '#000'; c.fillRect(0, 0, e.w, e.h);
+      if (!show) continue;
+      const vw = v.videoWidth, vh = v.videoHeight, k = Math.max(e.w / vw, e.h / vh) * s.zoom, dw = vw * k, dh = vh * k, x = (e.w - dw) / 2 + shift, y = (e.h - dh) / 2;
+      if (cam.mirror) { c.translate(x + dw, y); c.scale(-1, 1); c.drawImage(v, 0, 0, dw, dh); } else c.drawImage(v, x, y, dw, dh);
     }
   }
   // Horizontal disparity (px) for a point `t` metres away, for drawing 2D overlays at the right depth.
@@ -138,7 +152,8 @@ export class Space {
     for (const p of this.panels.values()) {
       if (!p.visible || p.closing || !p.m[0]?.ok) continue;
       const h = this.hitPanel(p, d);
-      if (!h || h.u < 0 || h.u > p.w || h.v < 0 || h.v > p.htot) continue;
+      const pad = p.pad || 0; // windows have a grab margin around the glass (edges and corners move them)
+      if (!h || h.u < -pad || h.u > p.w + pad || h.v < -pad || h.v > p.htot) continue;
       const rank = h.t - p.layer * 10 - p.focus * 1e-6;
       if (!best || rank < best.rank) best = Object.assign(h, { rank });
     }
@@ -153,7 +168,10 @@ export class Space {
     return { x: e.x0 + e.ox + e.f * c[0] / -c[2], y: e.oy - e.f * c[1] / -c[2] };
   }
   elementAt(hit) {
-    const s = this.screenPoint(hit.panel, hit.u, hit.v); if (!s) return null;
+    const p = hit.panel;
+    // Outside the glass, in the grab margin: the edge handle (its overflow is not reliably hit-tested).
+    if (p.pad && (hit.u < 0 || hit.u > p.w || hit.v < 0)) return p.els[0].querySelector('.edge') || p.els[0];
+    const s = this.screenPoint(p, hit.u, hit.v); if (!s) return null;
     const el = document.elementFromPoint(s.x, s.y);
     return el && hit.panel.els[0].contains(el) ? el : hit.panel.els[0];
   }
@@ -184,9 +202,12 @@ export class Space {
   // Placement for a new window (visionOS-like): always in front of you. If that spot is taken the
   // new window comes slightly closer and a little to the side, so it overlaps in front instead of off-screen.
   freeSpot(yaw, pitch, w, dist) {
-    const half = Math.atan(w * .001 / 2 / dist), taken = [...this.panels.values()].filter(p => p.kind === 'window');
-    const blocking = taken.filter(p => Math.abs(wrap(p.yaw - yaw)) < half && Math.abs(p.pitch - pitch) < 15 * DEG);
+    const half = Math.atan(w * .001 / 2 / dist), taken = [...this.panels.values()].filter(p => p.kind === 'window' && !p.closing);
+    const blockedAt = y => taken.filter(p => Math.abs(wrap(p.yaw - y)) < half + Math.atan(p.w * p.scale / 2 / p.dist) * .8 && Math.abs(p.pitch - pitch) < 15 * DEG);
+    const blocking = blockedAt(yaw);
     if (!blocking.length) return { yaw, dist };
+    // In the headset you can turn your head: put the new window beside the others instead of stacking them.
+    if (this.os.vr) for (const k of [1, -1, 2, -2]) { const y = yaw + k * (half * 2 + 3 * DEG); if (!blockedAt(y).length) return { yaw: y, dist }; }
     const nearest = Math.min(...blocking.map(p => p.dist));
     return { yaw: yaw + (blocking.length % 2 ? 5 : -5) * DEG, dist: Math.max(1.05, nearest - .3) };
   }

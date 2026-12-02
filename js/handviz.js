@@ -38,8 +38,8 @@ export class HandViz {
     this.box = null;
     for (const h of hands) {
       const p = h.eyePts; if (!p) continue;
-      const W = dist(p[5], p[17]), fade = h.missing ? .5 : 1;
-      m.fillStyle = m.strokeStyle = '#fff'; this.sil(m, p, W * .05);
+      const W = dist(p[5], p[17]), fade = h.alpha ?? 1; if (fade <= 0) continue;
+      if (this.occOn) { m.fillStyle = m.strokeStyle = '#fff'; this.sil(m, p, W * .03); }
       const pinch = h.gesture.pinching, tint = pinch ? '190,255,225' : '170,225,255';
       g.globalAlpha = fade;
       // soft outer halo (two wide strokes) + crisp rim, then cut the inside out
@@ -69,13 +69,15 @@ export class HandViz {
   }
   draw(now, hands, pointers) {
     const os = this.os, sp = os.space, d = sp.dpr, s = os.settings, cam = os.camera;
-    const v = os.hands.version + (hands.length ? 0 : 1e6);
+    // The drawn hand moves every frame (dead reckoning), so rebuild it whenever a hand is in view.
+    this.occOn = s.occlusion && s.env === 'passthrough' && cam.ready;
+    const v = hands.length ? 'f' + (os.frameNo || 0) : 'none';
     if (v !== this.version) { this.version = v; this.rebuild(hands); }
     const vid = cam.video, vt = vid.currentTime;
     for (const e of sp.active) {
       const o = e.occ.getContext('2d'), f = e.fx.getContext('2d'), shift = e.lens + e.dBg;
       // Camera hand pixels in front of windows: redraw only for a new video frame, pose or eye shift.
-      const occOn = hands.length && this.box && s.occlusion && cam.ready, key = occOn ? vt + '|' + this.version + '|' + shift.toFixed(1) + '|' + e.w : 'off';
+      const occOn = hands.length && this.box && this.occOn, key = occOn ? vt + '|' + this.version + '|' + shift.toFixed(1) + '|' + e.w : 'off';
       if (this.occKey[e.i] !== key) {
         this.occKey[e.i] = key;
         o.setTransform(1, 0, 0, 1, 0, 0); o.clearRect(0, 0, e.occ.width, e.occ.height);
@@ -115,7 +117,7 @@ export class HandViz {
       c.strokeStyle = p.down ? '#d6ffe9' : hover ? '#ffffff' : 'rgba(255,255,255,.85)'; c.lineWidth = p.down ? 3 : 2;
       c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.stroke();
       c.fillStyle = p.down ? 'rgba(214,255,233,.9)' : `rgba(255,255,255,${.25 + close * .5})`; c.beginPath(); c.arc(x, y, p.down ? 5 : 3 + close * 3, 0, Math.PI * 2); c.fill();
-    } else if (p.source === 'gaze') {
+    } else if (p.source === 'gaze' && !p.passive) {
       // Look + pinch reticle: the ring tightens as your fingers close, fills when the pinch lands.
       const close = p.close || 0, ring = p.down ? 7 : (hover ? 12 : 9) - close * 4;
       c.fillStyle = 'rgba(0,0,0,.4)'; c.beginPath(); c.arc(x, y, (p.down ? 5 : 3) + 1.5, 0, Math.PI * 2); c.fill();

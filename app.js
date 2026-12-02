@@ -18,14 +18,15 @@ const $ = s => document.querySelector(s);
 for (const C of [window.CanvasRenderingContext2D, window.OffscreenCanvasRenderingContext2D]) if (C && !C.prototype.roundRect) C.prototype.roundRect = function (x, y, w, h) { this.rect(x, y, w, h); };
 const COARSE = matchMedia('(pointer: coarse)').matches;
 const KEY = 'ihmuukin.vision.v5', SESSION = 'ihmuukin.vision.session';
-const DEFAULTS = { env: 'passthrough', ipd: 63, depth: 1, lensShift: 0, camFov: 66, zoom: 1, winDist: 1.9, glass: !COARSE, hands: true, pointer: 'auto', sound: true, voiceLang: 'mn-MN', v: 7, pinch: 'normal', occlusion: true, skeleton: false, dwell: false, handHz: 30, smoothing: 2, camRes: 'fhd', handGPU: true, bgDepth: 4, debug: false, ytKey: '' };
+const DEFAULTS = { env: 'passthrough', ipd: 63, depth: 1, lensShift: 0, camFov: 66, zoom: 1, winDist: 1.9, glass: !COARSE, hands: true, pointer: 'auto', sound: true, voiceLang: 'mn-MN', v: 8, pinch: 'normal', occlusion: false, skeleton: false, dwell: false, handHz: 30, smoothing: 2, camRes: 'fhd', handGPU: true, bgDepth: 4, debug: false, ytKey: '' };
 
 class VisionOS {
   constructor() {
     this.settings = { ...DEFAULTS };
     try { Object.assign(this.settings, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { }
     if ((this.settings.v || 0) < 6) Object.assign(this.settings, { pointer: 'auto', sound: true, voiceLang: 'mn-MN' }); // v1.1: look + pinch in VR
-    if ((this.settings.v || 0) < 7) Object.assign(this.settings, { handHz: 30, camRes: 'fhd', handGPU: true, glass: !COARSE, v: 7 }); // v1.2: phone performance defaults
+    if ((this.settings.v || 0) < 7) Object.assign(this.settings, { handHz: 30, camRes: 'fhd', handGPU: true, glass: !COARSE }); // v1.2: phone performance defaults
+    if ((this.settings.v || 0) < 8) Object.assign(this.settings, { pointer: 'auto', occlusion: false, v: 8 }); // v1.3: pinch where the fingers meet; no camera-hand cutout
     this.vr = false; this.dim = 0; this.dimNow = 0; this.root = $('#space'); this.hints = new Set();
     this.head = new Head(); this.space = new Space(this, $('#eyes')); this.camera = new Camera(this); this.hands = new HandTracker(this);
     this.handviz = new HandViz(this); this.env = new Environment(this); this.keyboard = new Keyboard(this); this.input = new Input(this); this.feedback = new Feedback(this); this.voice = new Voice(this);
@@ -99,7 +100,7 @@ class VisionOS {
     if (p) { this.space.focus(p); if (Math.abs(Math.atan2(Math.sin(p.yaw - this.head.yaw), Math.cos(p.yaw - this.head.yaw))) > 45 * DEG) { p.yaw = this.head.yaw; p.pitch = clamp(this.head.pitch, -.3, .3); } }
     else {
       const pitch = clamp(this.head.pitch, -18 * DEG, 18 * DEG) + 2 * DEG, spot = this.space.freeSpot(this.head.yaw, pitch, app.w, this.settings.winDist);
-      p = this.space.add({ id, kind: 'window', app, w: app.w, h: app.h, chrome: 76, scale: .001, dist: spot.dist, pitch, yaw: spot.yaw });
+      p = this.space.add({ id, kind: 'window', app, w: app.w, h: app.h, chrome: 76, pad: 44, scale: .001, dist: spot.dist, pitch, yaw: spot.yaw });
       app.onOpen?.(); this.feedback.open();
     }
     this.closeHome(); this.saveSession(); return app;
@@ -112,9 +113,9 @@ class VisionOS {
   openHome() {
     const old = this.space.panels.get('home'); if (old && !old.closing) return; if (old) this.space.remove(old);
     this.space.add({ id: 'home', kind: 'home', app: this.homeApp, w: this.homeApp.w, h: this.homeApp.h, scale: .00092, dist: 1.6, layer: 1, yaw: this.head.yaw, pitch: clamp(this.head.pitch, -15 * DEG, 15 * DEG) + 3 * DEG });
-    this.dockApp.invalidate();
+    document.body.classList.add('home-open'); this.dockApp.invalidate();
   }
-  closeHome() { const p = this.space.panels.get('home'); if (p && !p.closing) { this.space.close(p); this.dockApp.invalidate(); } }
+  closeHome() { const p = this.space.panels.get('home'); if (p && !p.closing) { this.space.close(p); document.body.classList.remove('home-open'); this.dockApp.invalidate(); } }
   toggleHome() { const p = this.space.panels.get('home'); p && !p.closing ? this.closeHome() : this.openHome(); }
   // Windows come back where you left them (relative to "forward" after recenter).
   saveSession() {
@@ -217,7 +218,12 @@ class VisionOS {
     const hands = this.hands.enabled ? this.hands.active(now) : [];
     const eye0 = this.space.eyes[0];
     for (const h of hands) {
-      h.eyePts = h.points.map(p => this.camera.toEye(p, eye0));
+      // Dead reckoning: results arrive at 15–30 Hz and are ~50–150 ms old; move the drawn hand on with its
+      // measured velocity (capped) so it stays under the real hand and glides at the display rate.
+      const lag = clamp((now - h.lastSeen) / 1000, 0, .12), sp = h.filter?.speed;
+      const pts = sp ? h.points.map((p, i) => ({ x: p.x + sp[i].x * lag * .8, y: p.y + sp[i].y * lag * .8, z: p.z })) : h.points;
+      h.eyePts = pts.map(p => this.camera.toEye(p, eye0));
+      h.alpha = h.missing ? clamp(1 - (now - h.lastSeen - 60) / 260, 0, 1) : 1; // fade out instead of freezing
       const raw = { x: (h.eyePts[4].x + h.eyePts[8].x) / 2, y: (h.eyePts[4].y + h.eyePts[8].y) / 2 }, g = h.gesture;
       // The pinch point is the cursor; it is held still while the fingers close so the target cannot slip.
       const hold = g.phase === 'Pinch candidate' || (g.pinching && now - g.pressTime < 140);
@@ -237,7 +243,7 @@ class VisionOS {
     this.stats(now, hands);
   }
   stats(now, hands) {
-    this.frames++;
+    this.frames++; this.frameNo = (this.frameNo || 0) + 1;
     if (now - this.fpsT < 1000) return;
     this.fps = this.frames * 1000 / (now - this.fpsT); this.frames = 0; this.fpsT = now;
     if (document.body.classList.contains('started') && this.settings.glass && !this.autoLite) {

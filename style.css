@@ -10,8 +10,10 @@ ul{list-style:none}
 #space{position:fixed;inset:0;touch-action:none;background:#000;overflow:hidden}
 #eyes{position:absolute;inset:0}
 .eye{position:absolute;top:0;height:100%;overflow:hidden;background:#05070b;isolation:isolate}
-.cam{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform-origin:50% 50%;z-index:0;transition:opacity .4s}
-.immersive .cam{opacity:0}
+/* the <video> only decodes the camera; each eye paints it into .camc */
+.cam{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;opacity:0;pointer-events:none}
+.camc{position:absolute;inset:0;width:100%;height:100%;z-index:0}
+.immersive .camc{display:none}
 .env{position:absolute;inset:0;width:100%;height:100%;display:none;z-index:0}
 .immersive .env{display:block}
 .dim{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;z-index:1}
@@ -296,3 +298,10 @@ ul{list-style:none}
 [data-action].hov,[data-key].hov,[data-drag].hov{background-image:radial-gradient(circle at var(--hx,50%) var(--hy,50%),rgba(255,255,255,.34),rgba(255,255,255,0) 62%)!important}
 .app-icon.hov,.grab.hov,.resize.hov,.scrub.hov,.ph-cell.hov,.tog.hov,.nt-edit.hov{background-image:none!important}
 .app-icon.hov .app-ico::after{background:radial-gradient(circle at var(--hx,35%) var(--hy,22%),rgba(255,255,255,.65),transparent 55%)}
+
+/* grab margin around every window: edges and corners move it */
+.edge{position:absolute;left:-44px;top:-44px;border-radius:84px;transition:box-shadow .15s,background .15s}
+.edge.hov,.edge.press{background:rgba(255,255,255,.06)!important;background-image:none!important;box-shadow:inset 0 0 0 4px rgba(255,255,255,.55),0 0 30px rgba(170,225,255,.35)}
+.panel.window .glass{z-index:1}.panel.window .chrome,.panel.window .resize{z-index:2}
+/* Home in front: windows step back */
+.home-open .panel.window{opacity:.16!important}

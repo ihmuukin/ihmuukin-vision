@@ -40,13 +40,12 @@ export class Camera {
     v.requestVideoFrameCallback(tick);
   }
   async restart() { const hands = this.os.hands.enabled; this.stop(); const ok = await this.start(); if (ok && hands && !this.os.hands.enabled) this.os.hands.enable(); return ok; }
+  // One <video> holds the stream (decoding + hand frames); both eyes paint it into canvases (Space.drawCamera).
   async attach() {
-    for (const e of this.os.space.eyes) {
-      const v = e.video;
-      if (v.srcObject !== this.stream) v.srcObject = this.stream;
-      v.classList.toggle('mirror', this.mirror);
-      try { await v.play(); } catch { }
-    }
+    const v = this.video;
+    for (const e of this.os.space.eyes) if (e.video !== v && e.video.srcObject) e.video.srcObject = null;
+    if (v.srcObject !== this.stream) v.srcObject = this.stream;
+    try { await v.play(); } catch { }
   }
   stop() {
     this.stream?.getTracks().forEach(t => t.stop()); this.stream = null;
