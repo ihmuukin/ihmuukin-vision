@@ -171,6 +171,7 @@ export class Input {
     if (a.key) { c.kind = 'key'; c.repeat = now + 420; os.keyboard.press(a.key); }
     else if (a.action === 'win.move') { const r = this.rayAngles(p); Object.assign(c, { kind: 'move', ry: r.yaw, rp: r.pitch, py: panel.yaw, pp: panel.pitch, pd: panel.dist, size0: p.hand?.palmPx }); }
     else if (a.action === 'win.resize') { c.kind = 'resize'; c.s0 = panel.scale; }
+    else if (a.drag === 'vscroll') this.vscrollStart(c, p, actionEl);
     else if (a.drag) { c.kind = 'scrub'; panel.app.onDrag?.(a.drag, hit, 'start', actionEl); }
     else if (!actionEl && !c.iframe && !c.scroller && panel.kind === 'window') {
       // Pinch on a window's empty area (title, background, margins): drag to move it.
@@ -196,8 +197,9 @@ export class Input {
         pn.yaw = c.py + wrap(r.yaw - c.ry); pn.pitch = sp.clampPitch(c.pp + (r.pitch - c.rp));
         // Bringing the hand towards the camera makes it larger: pull the window closer (and push away).
         if (p.hand && c.size0 && p.hand.palmPx) {
-          const k = c.size0 / p.hand.palmPx, target = clamp(c.pd * Math.pow(k, 1.6), .7, 5);
-          if (Math.abs(k - 1) > .1) pn.dist += (target - pn.dist) * .2;
+          // damped: only a clear change in hand size moves the window nearer/farther, and gently
+          const k = c.size0 / p.hand.palmPx, target = clamp(c.pd * Math.pow(k, .8), .8, 3.5);
+          if (Math.abs(k - 1) > .22) pn.dist += (target - pn.dist) * .06;
         }
         break;
       }
@@ -207,8 +209,11 @@ export class Input {
         if (c.el?.dataset.key === 'back' && now > c.repeat) { c.repeat = now + 70; os.keyboard.press('back'); }
         break;
       case 'tap':
+        if (c.moved && c.iframe && window.IhmuukinNative?.touch) { this.webDragStart(c, p); break; }
         if (c.moved && c.scroller) { c.kind = 'scroll'; c.st0 = c.panel.app.scroll[c.scroller.dataset.scroll] ?? c.scroller.scrollTop; c.vel = 0; c.lastV = c.v0; c.lastT = now; }
         break;
+      case 'webdrag': this.webDragMove(c, p, now); break;
+      case 'vscroll': this.vscrollMove(c, p, now); break;
       case 'scroll': {
         const h = sp.pick(p.x, p.y, c.panel); if (!h) break;
         const name = c.scroller.dataset.scroll;
@@ -228,6 +233,8 @@ export class Input {
       if (c.el) this.activate(c.el, p);
       else if (c.iframe) this.iframeTap(c, p);
     } else if (c.kind === 'scroll' && Math.abs(c.vel) > .15) this.momentum.push({ panel: c.panel, name: c.scroller.dataset.scroll, v: -c.vel * 1000, t: now });
+    else if (c.kind === 'webdrag') this.webDragEnd(c, p, now);
+    else if (c.kind === 'vscroll') { if (c.web) this.webDragEnd(c, p, now); else this.os.saveSession(); }
     else if (c.kind === 'scrub') { const h = this.os.space.pick(p.x, p.y, c.panel); c.panel.app.onDrag?.(c.el.dataset.drag, h, 'end', c.el); }
     else if (c.kind === 'move' || c.kind === 'resize') { this.os.changed(); this.os.saveSession(); }
   }
@@ -236,7 +243,7 @@ export class Input {
 
   // Cross-origin page content cannot receive synthetic clicks from a web page. A native shell may provide a tap bridge.
   iframeTap(c, p) {
-    const bridge = window.IhmuukinNative;
+    const bridge = window.IhmuukinNative; this.lastWebPanel = c.panel;
     if (bridge?.tap) {
       for (const e of this.os.space.active) { const s = this.os.space.screenPoint(c.panel, c.u0, c.v0, e.i); if (s) bridge.tap(s.x, s.y); }
       return;
@@ -244,12 +251,49 @@ export class Input {
     this.os.hint('iframe', 'Вэб хуудсан доторх холбоосыг дэлгэцэн дээр хуруугаараа дарна уу. Чимхээд чирвэл гүйлгэнэ.');
   }
 
+  // ---- web pages in the Android app: a live one-finger drag in the left/mono copy, replayed in the right copy ----
+  webDragStart(c, p, viaStrip) {
+    const n = window.IhmuukinNative, f = c.iframe || c.webEl, s = viaStrip ? this.os.screenRect(c.panel, f, 0) : this.os.space.screenPoint(c.panel, c.u0, c.v0, 0);
+    if (!s || document.elementFromPoint(s.x, s.y)?.tagName !== 'IFRAME') { c.kind = 'none'; return; }
+    c.kind = viaStrip ? 'vscroll' : 'webdrag'; c.web = { sx: s.x, sy: s.y, x0: p.x, y0: p.y, t0: performance.now(), dx: 0, dy: 0, gain: viaStrip ? -2.5 : 1 };
+    n.touch('down', s.x, s.y);
+  }
+  webDragMove(c, p) {
+    const w = c.web; if (!w) return;
+    w.dx = c.kind === 'vscroll' ? 0 : (p.x - w.x0) * w.gain; w.dy = (p.y - w.y0) * w.gain;
+    window.IhmuukinNative.touch('move', w.sx + w.dx, w.sy + w.dy);
+  }
+  webDragEnd(c) {
+    const w = c.web; if (!w) return; const n = window.IhmuukinNative;
+    n.touch('up', w.sx + w.dx, w.sy + w.dy);
+    if (this.os.vr && Math.abs(w.dy) > 4) { // replay in the right-eye copy so both eyes show the same scroll
+      const f1 = c.panel.els[1]?.querySelector('.b-web iframe'), r = f1 && this.os.screenRect(c.panel, f1, 1);
+      if (r && document.elementFromPoint(r.x, r.y)?.tagName === 'IFRAME') setTimeout(() => n.swipe(r.x, r.y - w.dy / 2, 0, w.dy, clamp(performance.now() - w.t0, 120, 400)), 60);
+    }
+  }
+  vscrollStart(c, p, el) {
+    c.kind = 'vscroll'; c.track = el; const t = this.os.scrollTarget(c.panel); c.target = t;
+    if (t?.type === 'iframe') { c.webEl = t.el; this.webDragStart(c, p, true); return; }
+    if (t) this.vscrollMove(c, p);
+  }
+  vscrollMove(c, p) {
+    if (c.web) return this.webDragMove(c, p);
+    const t = c.target, h = t && this.os.space.pick(p.x, p.y, c.panel); if (!h) return;
+    const s = c.track.parentElement, top = s.offsetTop + c.track.offsetTop, frac = clamp((h.v - top) / c.track.offsetHeight, 0, 1);
+    this.scrollTo(c.panel, t.name, frac * (t.el.scrollHeight - t.el.clientHeight));
+  }
+  scrollTween(panel, name, to) {
+    const el = panel.els[0].querySelector(`[data-scroll="${name}"]`); if (!el) return;
+    this.tweens = (this.tweens || []).filter(t => !(t.panel === panel && t.name === name));
+    this.tweens.push({ panel, name, from: panel.app.scroll[name] ?? el.scrollTop, to: clamp(to, 0, el.scrollHeight - el.clientHeight), t0: performance.now() });
+  }
   scrollTo(panel, name, top) {
     const els = panel.els.map(e => e.querySelector(`[data-scroll="${name}"]`)).filter(Boolean); if (!els.length) return;
     const max = Math.max(0, els[0].scrollHeight - els[0].clientHeight);
     top = clamp(top, 0, max); panel.app.scroll[name] = top; els.forEach(e => { e.scrollTop = top; });
   }
   runMomentum(now) {
+    this.tweens = (this.tweens || []).filter(t => { const k = clamp((now - t.t0) / 260, 0, 1), e = 1 - Math.pow(1 - k, 3); this.scrollTo(t.panel, t.name, t.from + (t.to - t.from) * e); return k < 1; });
     this.momentum = this.momentum.filter(m => {
       const dt = Math.min(.05, (now - m.t) / 1000); m.t = now; if (!this.os.space.panels.has(m.panel.id)) return false;
       const cur = m.panel.app.scroll[m.name] ?? 0; this.scrollTo(m.panel, m.name, cur + m.v * dt); m.v *= Math.pow(.05, dt);

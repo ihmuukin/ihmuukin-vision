@@ -170,7 +170,13 @@ export class Space {
   elementAt(hit) {
     const p = hit.panel;
     // Outside the glass, in the grab margin: the edge handle (its overflow is not reliably hit-tested).
-    if (p.pad && (hit.u < 0 || hit.u > p.w || hit.v < 0)) return p.els[0].querySelector('.edge') || p.els[0];
+    if (p.pad && (hit.u < 0 || hit.u > p.w || hit.v < 0)) {
+      // the right-side scroll strip lives in the margin: hit-test its parts by layout
+      const s = p.els[0].querySelector('.vscroll');
+      if (s && hit.u >= s.offsetLeft - 8 && hit.u <= s.offsetLeft + s.offsetWidth + 40 && hit.v >= s.offsetTop - 8 && hit.v <= s.offsetTop + s.offsetHeight + 8)
+        for (const ch of s.children) if (hit.v <= s.offsetTop + ch.offsetTop + ch.offsetHeight + 4) return ch;
+      return p.els[0].querySelector('.edge') || p.els[0];
+    }
     const s = this.screenPoint(p, hit.u, hit.v); if (!s) return null;
     const el = document.elementFromPoint(s.x, s.y);
     return el && hit.panel.els[0].contains(el) ? el : hit.panel.els[0];

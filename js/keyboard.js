@@ -8,6 +8,21 @@ const LAYOUTS = {
   sym: [['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'], ['@', '#', '₮', '_', '&', '-', '+', '(', ')', '/'], ['shift', '*', '"', "'", ':', ';', '!', '?', ',', 'back']],
 };
 
+// Typing into a text field inside a web page (Android app): edits become key presses / pastes in the page.
+class WebField {
+  constructor(os, panel) { this.os = os; this.panel = panel; this.text = ''; }
+  getField() { return this.text; }
+  setField(f, v) {
+    const n = window.IhmuukinNative, old = this.text, len = s => Array.from(s).length;
+    if (v.startsWith(old)) { const add = v.slice(old.length); if (add) n?.typeText(add); }
+    else { const keep = old.startsWith(v) ? len(v) : 0; for (let i = len(old) - keep; i > 0; i--) n?.key('back'); if (!old.startsWith(v) && v) n?.typeText(v); }
+    this.text = v;
+  }
+  submit() { window.IhmuukinNative?.key('enter'); }
+  fieldLabel() { return 'Вэб хуудас руу бичиж байна'; }
+  invalidate() { this.os.keyboard.dirty = true; }
+}
+
 // A floating glass keyboard that appears under whatever window has a focused text field.
 export class Keyboard {
   constructor(os) { this.os = os; this.target = null; this.layout = 'en'; this.shift = false; this.caps = false; this.w = 1120; this.h = 470; this.dirty = true; this.scroll = {}; this.minScale = .0005; this.maxScale = .0013; }
@@ -24,6 +39,8 @@ export class Keyboard {
     else if (!this.placedBy || this.placedBy !== host) Object.assign(p, { yaw: host.yaw, pitch, dist });
     this.placedBy = host; sp.focus(p);
   }
+  // A text field inside a web page was pinched (reported by the Android app): type into it from here.
+  openWeb(panel) { if (!panel) return; this.open(new WebField(this.os, panel), 'web'); this.os.toast('Хуудасны талбар руу энэ товчлуураар бичнэ үү'); }
   close() {
     const app = this.target?.app; this.target = null; this.placedBy = null; app?.invalidate();
     this.os.space.remove(this.os.space.panels.get('keyboard')); if (this.os.voice.active?.mode === 'dictate') this.os.voice.stop();

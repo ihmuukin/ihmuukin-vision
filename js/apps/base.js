@@ -27,9 +27,10 @@ export class App {
   }
   shell(eye, p) {
     // .edge: an invisible grab margin around the glass — pinch any edge or corner to move the window.
-    return `<div class="edge" data-action="win.move" aria-label="Зөөх" style="width:${p.w + 88}px;height:${p.h + 88}px"></div><div class="glass" style="width:${p.w}px;height:${p.h}px"><div class="body app-${this.id}">${this.layout(eye)}</div></div>
+    return `<div class="edge" data-action="win.move" aria-label="Зөөх" style="width:${p.w + 128}px;height:${p.h + 128}px"></div><div class="glass" style="width:${p.w}px;height:${p.h}px"><div class="body app-${this.id}">${this.layout(eye)}</div></div>
       <div class="chrome" style="top:${p.h + 14}px"><button class="ctl close" data-action="win.close" aria-label="Хаах">${ICON.close}</button><div class="grab" data-action="win.move" aria-label="Зөөх"></div><span class="ctl spacer"></span></div>
-      <div class="resize" data-action="win.resize" aria-label="Хэмжээ өөрчлөх" style="left:${p.w - 46}px;top:${p.h - 46}px"></div>`;
+      <div class="resize" data-action="win.resize" aria-label="Хэмжээ өөрчлөх" style="left:${p.w - 46}px;top:${p.h - 46}px"></div>
+      <div class="vscroll none" style="left:${p.w + 14}px;top:64px;height:${p.h - 140}px"><button class="vbtn" data-action="win.scroll:-1" aria-label="Дээш гүйлгэх">${ICON.chevronUp}</button><div class="vtrack" data-drag="vscroll" aria-label="Гүйлгэх"><i class="vthumb"></i></div><button class="vbtn" data-action="win.scroll:1" aria-label="Доош гүйлгэх">${ICON.chevronDown}</button></div>`;
   }
   layout() { return '<div data-region="main"></div>'; }
   regions() { return {}; }

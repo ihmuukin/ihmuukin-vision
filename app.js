@@ -42,6 +42,9 @@ class VisionOS {
     $('#start-screen').onclick = () => this.start(false);
     $('#start-hands').checked = this.settings.hands;
     this.share = this.readShare();
+    if (window.IhmuukinNative) document.body.classList.add('native');
+    // Android app: a pinch landed on a text field inside a web page.
+    window.__nativeEdit = () => { const p = this.input.lastWebPanel; if (p && this.space.panels.get(p.id) === p) this.keyboard.openWeb(p); };
     this.fps = 60; this.frames = 0; this.fpsT = performance.now(); this.slow = 0;
     requestAnimationFrame(t => this.frame(t));
   }
@@ -85,7 +88,7 @@ class VisionOS {
 
   setVR(on, silent) {
     this.vr = !!on; this.applyClasses(); this.layout();
-    try { window.IhmuukinNative?.orientation?.(on ? 'landscape' : 'any'); } catch { } // Android app: lock landscape for the headset
+    try { window.IhmuukinNative?.orientation?.(on ? 'landscape' : 'any'); window.IhmuukinNative?.blockSystemKeyboard?.(!!on); } catch { } // Android app: landscape, no system keyboard in the headset
     if (on) { this.head.enable(); this.camera.attach(); if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().then(() => screen.orientation?.lock?.('landscape')).catch(() => { }); }
     for (const a of Object.values(this.apps)) a.onVR?.(on);
     if (!silent) this.toast(on ? 'VR горим · утсаа VR шилэнд хэвтээ байрлуулна уу' : 'Дэлгэцийн горим');
@@ -100,7 +103,7 @@ class VisionOS {
     if (p) { this.space.focus(p); if (Math.abs(Math.atan2(Math.sin(p.yaw - this.head.yaw), Math.cos(p.yaw - this.head.yaw))) > 45 * DEG) { p.yaw = this.head.yaw; p.pitch = clamp(this.head.pitch, -.3, .3); } }
     else {
       const pitch = clamp(this.head.pitch, -18 * DEG, 18 * DEG) + 2 * DEG, spot = this.space.freeSpot(this.head.yaw, pitch, app.w, this.settings.winDist);
-      p = this.space.add({ id, kind: 'window', app, w: app.w, h: app.h, chrome: 76, pad: 44, scale: .001, dist: spot.dist, pitch, yaw: spot.yaw });
+      p = this.space.add({ id, kind: 'window', app, w: app.w, h: app.h, chrome: 76, pad: 96, scale: .001, dist: spot.dist, pitch, yaw: spot.yaw });
       app.onOpen?.(); this.feedback.open();
     }
     this.closeHome(); this.saveSession(); return app;
@@ -144,6 +147,7 @@ class VisionOS {
     const action = el.dataset.action; if (!action) return;
     const pEl = el.closest('[data-panel]'), panel = pEl && this.space.panels.get(pEl.dataset.panel);
     if (action === 'win.close') return this.closePanel(panel);
+    if (action.startsWith('win.scroll:')) return this.scrollWindow(panel, Number(action.slice(11)));
     if (action === 'focus') { panel?.app.onFocus?.(el.dataset.field); return this.keyboard.open(panel.app, el.dataset.field); }
     if (action.startsWith('open:')) return this.openApp(action.slice(5));
     if (action.startsWith('sys:')) return this.system(action.slice(4));
@@ -175,6 +179,47 @@ class VisionOS {
   save() { try { localStorage.setItem(KEY, JSON.stringify(this.fallbackEnv ? { ...this.settings, env: 'passthrough' } : this.settings)); } catch { } }
   changed() { this.apps.settings.invalidate(); this.apps.env.invalidate(); this.homeApp.invalidate(); this.dockApp.invalidate(); this.keyboard.dirty = true; }
   setDim(v) { this.dim = v; }
+  // ---------- right-side scroll strip ----------
+  scrollTarget(p) {
+    const root = p?.els[0]; if (!root) return null;
+    if (window.IhmuukinNative?.swipe) { const f = root.querySelector('.b-web iframe'); if (f && f.offsetParent) return { type: 'iframe', el: f }; }
+    for (const el of root.querySelectorAll('[data-scroll]')) if (el.offsetParent && el.scrollHeight > el.clientHeight + 4) return { type: 'own', name: el.dataset.scroll, el };
+    return null;
+  }
+  // On-screen rectangle (centre + height) of an element of a panel, in one eye.
+  screenRect(p, el, eye) {
+    const root = el.closest('[data-panel]') || p.els[0]; let x = 0, y = 0, n = el; while (n && n !== root) { x += n.offsetLeft; y += n.offsetTop; n = n.offsetParent; }
+    for (let a = el.parentElement; a && a !== root; a = a.parentElement) { x -= a.scrollLeft; y -= a.scrollTop; }
+    const c = this.space.screenPoint(p, x + el.offsetWidth / 2, y + el.offsetHeight / 2, eye), t = this.space.screenPoint(p, x + el.offsetWidth / 2, y, eye), b = this.space.screenPoint(p, x + el.offsetWidth / 2, y + el.offsetHeight, eye);
+    return c && t && b ? { x: c.x, y: c.y, h: Math.abs(b.y - t.y) } : null;
+  }
+  // Swipe a web page in every eye copy (one after the other: two fingers at once would be a pinch-zoom).
+  webSwipe(p, el, dy, ms = 220) {
+    const n = window.IhmuukinNative; if (!n?.swipe) return;
+    this.space.active.forEach((e, i) => {
+      const r = this.screenRect(p, i ? p.els[1].querySelector('.b-web iframe') || el : el, e.i); if (!r) return;
+      if (document.elementFromPoint(r.x, r.y)?.tagName !== 'IFRAME') return; // never let a synthetic touch hit our own UI
+      setTimeout(() => n.swipe(r.x, r.y - dy / 2, 0, dy, ms), i * (ms + 80));
+    });
+  }
+  scrollWindow(p, dir) {
+    const t = this.scrollTarget(p); if (!t) return this.toast('Энэ цонхонд гүйлгэх зүйл алга.');
+    if (t.type === 'own') this.input.scrollTween(p, t.name, (p.app.scroll[t.name] ?? t.el.scrollTop) + dir * t.el.clientHeight * .8);
+    else { const r = this.screenRect(p, t.el, 0); if (r) this.webSwipe(p, t.el, -dir * r.h * .55); }
+  }
+  updateScrollbars(now) {
+    if (now - (this.sbT || 0) < 120) return; this.sbT = now;
+    for (const p of this.space.panels.values()) {
+      if (p.kind !== 'window') continue;
+      const t = this.scrollTarget(p), key = !t ? 'none' : t.type === 'iframe' ? 'web' : (() => { const el = t.el, max = el.scrollHeight - el.clientHeight, h = Math.max(.12, el.clientHeight / el.scrollHeight); return (h * 100).toFixed(1) + '|' + ((1 - h) * (max ? el.scrollTop / max : 0) * 100).toFixed(1); })();
+      if (p.sbKey === key) continue; p.sbKey = key;
+      for (const root of p.els) {
+        const s = root.querySelector('.vscroll'), th = s?.querySelector('.vthumb'); if (!th) continue;
+        s.classList.toggle('none', key === 'none'); s.classList.toggle('web', key === 'web');
+        if (key !== 'none' && key !== 'web') { const [h, top] = key.split('|'); th.style.height = h + '%'; th.style.top = top + '%'; } else { th.style.height = '34%'; th.style.top = '33%'; }
+      }
+    }
+  }
   cameraStarted() { if (this.fallbackEnv) { this.fallbackEnv = false; this.settings.env = 'passthrough'; this.changed(); } }
   pickFile(id, pointer) {
     // File choosers need a real screen touch (browser security). A Cardboard button press counts.
@@ -234,6 +279,7 @@ class VisionOS {
     this.input.update(now, hands);
     this.space.render();
     for (const p of this.space.panels.values()) p.app.frame?.(now);
+    this.updateScrollbars(now);
     if (this.keyboard.dirty && this.space.panels.get('keyboard')) { this.keyboard.dirty = false; this.space.paint(this.space.panels.get('keyboard')); }
     this.env.draw();
     this.dimNow += (this.dim - this.dimNow) * .08;

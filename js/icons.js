@@ -30,6 +30,7 @@ export const ICON = {
   backspace: svg('<path d="M8.5 5.5H20v13H8.5L3 12z"/><path d="M11 9.5l5 5M16 9.5l-5 5"/>'),
   enter: svg('<path d="M19 5v7H6"/><path d="M10 8l-4 4 4 4"/>'),
   chevronDown: svg('<path d="M6 9.5l6 6 6-6"/>'),
+  chevronUp: svg('<path d="M6 14.5l6-6 6 6"/>'),
   recenter: svg('<circle cx="12" cy="12" r="3"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4"/>'),
   vr: svg('<path d="M3 8.5C3 7.1 4.1 6 5.5 6h13C19.9 6 21 7.1 21 8.5v6c0 1.4-1.1 2.5-2.5 2.5H15l-1.7-2.4a1.6 1.6 0 0 0-2.6 0L9 17H5.5C4.1 17 3 15.9 3 14.5z"/><circle cx="8" cy="11.5" r="1.6"/><circle cx="16" cy="11.5" r="1.6"/>'),
   hand: svg('<path d="M8 12.5V6.2a1.4 1.4 0 0 1 2.8 0V11M10.8 10.5V4.8a1.4 1.4 0 0 1 2.8 0v5.7M13.6 10.5V6a1.4 1.4 0 0 1 2.8 0v6.5M16.4 11.5V9a1.4 1.4 0 0 1 2.8 0v5c0 4-2.7 7-6.5 7-2.6 0-4-1.1-5.6-3.3L4.6 14a1.5 1.5 0 0 1 2.4-1.8L8 13.5"/>'),
