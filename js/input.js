@@ -266,7 +266,7 @@ export class Input {
   webDragEnd(c) {
     const w = c.web; if (!w) return; const n = window.IhmuukinNative;
     n.touch('up', w.sx + w.dx, w.sy + w.dy);
-    if (this.os.vr && Math.abs(w.dy) > 4) { // replay in the right-eye copy so both eyes show the same scroll
+    if (this.os.twoEyes && Math.abs(w.dy) > 4) { // replay in the right-eye copy so both eyes show the same scroll
       const f1 = c.panel.els[1]?.querySelector('.b-web iframe'), r = f1 && this.os.screenRect(c.panel, f1, 1);
       if (r && document.elementFromPoint(r.x, r.y)?.tagName === 'IFRAME') setTimeout(() => n.swipe(r.x, r.y - w.dy / 2, 0, w.dy, clamp(performance.now() - w.t0, 120, 400)), 60);
     }

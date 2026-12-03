@@ -28,7 +28,7 @@ export class BrowserApp extends App {
   syncFrames() {
     this.slots.forEach((slot, eye) => {
       if (!slot) return;
-      const want = !!this.url && (eye === 0 || this.os.vr);
+      const want = !!this.url && (eye === 0 || this.os.twoEyes);
       let f = this.frames[eye];
       if (!want) { if (f) { f.remove(); this.frames[eye] = null; } return; }
       if (!f) {

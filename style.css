@@ -22,7 +22,8 @@ ul{list-style:none}
 .occ{z-index:3}.fx{z-index:4}
 .hud{position:absolute;inset:0;pointer-events:none;z-index:5}
 #divider{display:none}
-.vr #divider{display:block;position:fixed;left:50%;top:0;bottom:0;width:4px;margin-left:-2px;background:#000;z-index:10}
+.vr #divider{display:block;position:fixed;left:50%;top:0;bottom:0;width:4px;margin-left:-2px;background:#000;z-index:10;pointer-events:none}
+.vr.mirror #divider{display:none} /* Android mirror VR: the page is one eye; the app draws the divider */
 .vr .eye::after{content:'';position:absolute;inset:0;pointer-events:none;z-index:6;background:radial-gradient(ellipse 78% 92% at 50% 50%,transparent 66%,rgba(0,0,0,.78) 100%)}
 .toast{position:absolute;left:50%;top:max(20px,env(safe-area-inset-top));transform:translate(-50%,-8px);max-width:min(560px,86%);padding:12px 20px;border-radius:22px;background:rgba(26,28,34,.74);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);box-shadow:inset 0 0 0 1px rgba(255,255,255,.14),0 10px 30px rgba(0,0,0,.3);font-size:14px;line-height:1.4;text-align:center;opacity:0;transition:opacity .25s,transform .25s}
 .toast.show{opacity:1;transform:translate(-50%,0)}

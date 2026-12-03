@@ -16,10 +16,11 @@ export class Space {
       this.eyes.push({ i, el, video: q('.cam'), camc: q('.camc'), env: q('.env'), dim: q('.dim'), stage: q('.stage'), occ: q('.occ'), fx: q('.fx'), toast: q('.toast'), w: 1, h: 1, f: 1000, ox: 0, oy: 0, x0: 0, lens: 0, dBg: 0, pos: [0, 0, 0] });
     }
   }
-  get active() { return this.os.vr ? this.eyes : [this.eyes[0]]; }
+  // Two DOM eyes only in web VR. In the Android app's mirror VR the page renders one eye and the app draws it twice.
+  get active() { return this.os.twoEyes ? this.eyes : [this.eyes[0]]; }
 
   layout() {
-    const vr = this.os.vr, W = innerWidth, H = innerHeight, dpr = Math.min(devicePixelRatio || 1, vr ? 1 : 1.25); // overlay canvases: enough for glows and cursors
+    const vr = this.os.twoEyes, W = innerWidth, H = innerHeight, dpr = Math.min(devicePixelRatio || 1, this.os.vr ? 1 : 1.25); // overlay canvases: enough for glows and cursors
     this.dpr = dpr;
     this.eyes.forEach((e, i) => {
       e.w = vr ? W / 2 : W; e.h = H; e.x0 = vr ? i * W / 2 : 0;
@@ -33,7 +34,7 @@ export class Space {
 
   // Per-frame camera parameters shared by projection, picking and hand mapping.
   updateEyes() {
-    const os = this.os, s = os.settings, q = os.head.q, vr = os.vr, cam = os.camera;
+    const os = this.os, s = os.settings, q = os.head.q, vr = os.twoEyes, cam = os.camera;
     const R = qMat(q), Rv = transpose(R);
     for (const e of this.eyes) {
       if (cam.ready) {
@@ -66,7 +67,7 @@ export class Space {
     }
   }
   // Horizontal disparity (px) for a point `t` metres away, for drawing 2D overlays at the right depth.
-  disparity(e, t) { return this.os.vr ? (e.i ? -1 : 1) * this.os.settings.ipd / 2000 * this.os.settings.depth * e.f / Math.max(.2, t) : 0; }
+  disparity(e, t) { return this.os.twoEyes ? (e.i ? -1 : 1) * this.os.settings.ipd / 2000 * this.os.settings.depth * e.f / Math.max(.2, t) : 0; }
 
   add(spec) {
     const p = Object.assign({ yaw: 0, pitch: 0, dist: 1.8, scale: .001, chrome: 0, layer: 0, els: [], m: [], visible: true }, spec);
@@ -105,7 +106,7 @@ export class Space {
     }
     list.splice(0, list.length, ...list.filter(p => this.panels.has(p.id) && this.panels.get(p.id) === p));
     for (const e of this.eyes) {
-      const on = this.os.vr || e.i === 0;
+      const on = this.os.twoEyes || e.i === 0;
       for (const p of list) {
         const el = p.els[e.i];
         if (!on || !p.visible) { p.m[e.i] = null; if (el.style.visibility !== 'hidden') el.style.visibility = 'hidden'; continue; }

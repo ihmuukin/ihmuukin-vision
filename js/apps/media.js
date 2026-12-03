@@ -50,7 +50,7 @@ export class YouTubeApp extends App {
   syncFrames() {
     this.slots.forEach((slot, eye) => {
       if (!slot) return;
-      const want = this.mode === 'watch' && this.vid && (eye === 0 || this.os.vr);
+      const want = this.mode === 'watch' && this.vid && (eye === 0 || this.os.twoEyes);
       let f = this.frames[eye];
       if (!want) { if (f) { f.remove(); this.frames[eye] = null; this.ready[eye] = false; } return; }
       if (!f) {
@@ -94,7 +94,7 @@ export class YouTubeApp extends App {
   }
   frame(now) {
     // Keep the right-eye copy (muted) in step with the left-eye player.
-    if (!this.os.vr || this.mode !== 'watch' || !this.frames[1] || now - (this.lastSync || 0) < 1000) return;
+    if (!this.os.twoEyes || this.mode !== 'watch' || !this.frames[1] || now - (this.lastSync || 0) < 1000) return;
     this.lastSync = now;
     if (this.info.playing && this.right.state !== 1) this.cmd('playVideo', [], [1]);
     if (!this.info.playing && this.right.state === 1) this.cmd('pauseVideo', [], [1]);
@@ -193,7 +193,7 @@ export class CinemaApp extends App {
     if (v.currentTime === this.lastT && !this.forceDraw) return; this.lastT = v.currentTime; this.forceDraw = false;
     const W = v.videoWidth, H = v.videoHeight;
     this.canvases.forEach((c, eye) => {
-      if (!c || (eye && !this.os.vr)) return;
+      if (!c || (eye && !this.os.twoEyes)) return;
       let sx = 0, sy = 0, sw = W, sh = H;
       if (this.s3d === 'sbs') { sw = W / 2; sx = eye ? W / 2 : 0; } else if (this.s3d === 'tb') { sh = H / 2; sy = eye ? H / 2 : 0; }
       const ow = this.s3d === 'sbs' ? sw * 2 : sw, oh = this.s3d === 'tb' ? sh * 2 : sh; // half-SBS stretches back to full aspect

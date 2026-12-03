@@ -18,7 +18,7 @@ const $ = s => document.querySelector(s);
 for (const C of [window.CanvasRenderingContext2D, window.OffscreenCanvasRenderingContext2D]) if (C && !C.prototype.roundRect) C.prototype.roundRect = function (x, y, w, h) { this.rect(x, y, w, h); };
 const COARSE = matchMedia('(pointer: coarse)').matches;
 const KEY = 'ihmuukin.vision.v5', SESSION = 'ihmuukin.vision.session';
-const DEFAULTS = { env: 'passthrough', ipd: 63, depth: 1, lensShift: 0, camFov: 66, zoom: 1, winDist: 1.9, glass: !COARSE, hands: true, pointer: 'auto', sound: true, voiceLang: 'mn-MN', v: 8, pinch: 'normal', occlusion: false, skeleton: false, dwell: false, handHz: 30, smoothing: 2, camRes: 'fhd', handGPU: true, bgDepth: 4, debug: false, ytKey: '' };
+const DEFAULTS = { env: 'passthrough', ipd: 63, depth: 1, lensShift: 0, camFov: 66, zoom: 1, winDist: 1.9, glass: !COARSE, hands: true, pointer: 'auto', sound: true, voiceLang: 'mn-MN', v: 9, pinch: 'normal', occlusion: false, skeleton: false, dwell: false, handHz: 30, smoothing: 2, camRes: 'fhd', handGPU: true, bgDepth: 4, debug: false, ytKey: '', vrRender: 'mirror' };
 
 class VisionOS {
   constructor() {
@@ -27,7 +27,8 @@ class VisionOS {
     if ((this.settings.v || 0) < 6) Object.assign(this.settings, { pointer: 'auto', sound: true, voiceLang: 'mn-MN' }); // v1.1: look + pinch in VR
     if ((this.settings.v || 0) < 7) Object.assign(this.settings, { handHz: 30, camRes: 'fhd', handGPU: true, glass: !COARSE }); // v1.2: phone performance defaults
     if ((this.settings.v || 0) < 8) Object.assign(this.settings, { pointer: 'auto', occlusion: false, v: 8 }); // v1.3: pinch where the fingers meet; no camera-hand cutout
-    this.vr = false; this.dim = 0; this.dimNow = 0; this.root = $('#space'); this.hints = new Set();
+    if ((this.settings.v || 0) < 9) Object.assign(this.settings, { vrRender: 'mirror', v: 9 }); // v1.5: Android app draws one rendered view for both eyes
+    this.vr = false; this.mirror = false; this.dim = 0; this.dimNow = 0; this.root = $('#space'); this.hints = new Set();
     this.head = new Head(); this.space = new Space(this, $('#eyes')); this.camera = new Camera(this); this.hands = new HandTracker(this);
     this.handviz = new HandViz(this); this.env = new Environment(this); this.keyboard = new Keyboard(this); this.input = new Input(this); this.feedback = new Feedback(this); this.voice = new Voice(this);
     this.apps = { browser: new BrowserApp(this), youtube: new YouTubeApp(this), cinema: new CinemaApp(this), photos: new PhotosApp(this), notes: new NotesApp(this), clock: new ClockApp(this), env: new EnvApp(this), settings: new SettingsApp(this) };
@@ -45,6 +46,12 @@ class VisionOS {
     if (window.IhmuukinNative) document.body.classList.add('native');
     // Android app: a pinch landed on a text field inside a web page.
     window.__nativeEdit = () => { const p = this.input.lastWebPanel; if (p && this.space.panels.get(p.id) === p) this.keyboard.openWeb(p); };
+    // Android app: result of its check that the right-eye copy really shows the same picture as the left.
+    window.__stereo = (state, info) => {
+      this.mirrorInfo = state + (info ? ' · ' + info : '');
+      if (state === 'fail') { this.mirrorFailed = true; this.setMirror(false); this.toast('Энэ утсанд нэг зурагтай VR тохирсонгүй · хоёр зурагтай горимд шилжлээ.'); }
+      this.changed();
+    };
     this.fps = 60; this.frames = 0; this.fpsT = performance.now(); this.slow = 0;
     requestAnimationFrame(t => this.frame(t));
   }
@@ -80,14 +87,32 @@ class VisionOS {
     if (document.hidden) { this.resume = { cam: !!this.camera.stream, hands: this.hands.enabled }; this.hands.disable(); this.camera.stop(); this.apps.cinema.video.pause(); }
     else if (this.resume) { const r = this.resume; this.resume = null; if (r.cam) this.camera.start().then(ok => { if (ok && r.hands) this.hands.enable(); }); }
   }
-  layout() { this.space.layout(); this.handviz.resize(); $('#rotate').hidden = !(this.vr && innerWidth < innerHeight); }
+  layout() { this.space.layout(); this.handviz.resize(); $('#rotate').hidden = !(this.vr && (this.mirror ? innerWidth * 2 : innerWidth) < innerHeight); }
+  // Web VR renders a DOM copy per eye. The Android app instead lays the page out for one eye and draws that
+  // same picture for both eyes: identical content in each eye (pages, video, typing) and half the rendering.
+  get twoEyes() { return this.vr && !this.mirror; }
+  mirrorShift() { const s = this.settings; return s.lensShift + s.ipd / 2000 * s.depth * this.space.eyes[0].f / Math.max(.8, s.winDist); } // per eye, CSS px: lens centring + depth of the window plane
+  syncMirror() {
+    const n = window.IhmuukinNative; if (!n?.stereo) return;
+    let want = this.vr && this.settings.vrRender === 'mirror' && !this.mirrorFailed;
+    try { if (want && n.stereoState?.() !== 'ok') want = false; } catch { want = false; }
+    const shift = want ? Math.round(this.mirrorShift() * 2) / 2 : 0;
+    if (want === this.mirror && shift === this.mirrorSent) return;
+    let ok = false; try { ok = !!n.stereo(want, shift); } catch { }
+    this.mirrorSent = shift; this.setMirror(want && ok);
+  }
+  setMirror(on) {
+    if (on === this.mirror) return;
+    this.mirror = on; if (!on) { this.mirrorSent = null; try { window.IhmuukinNative?.stereo?.(false, 0); } catch { } }
+    this.applyClasses(); this.layout(); for (const a of Object.values(this.apps)) a.onVR?.(this.vr); this.changed();
+  }
   applyClasses() {
     const b = document.body.classList;
-    b.toggle('vr', this.vr); b.toggle('lite', !this.settings.glass || this.autoLite);
+    b.toggle('vr', this.vr); b.toggle('mirror', this.mirror); b.toggle('lite', !this.settings.glass || this.autoLite);
   }
 
   setVR(on, silent) {
-    this.vr = !!on; this.applyClasses(); this.layout();
+    this.vr = !!on; this.applyClasses(); this.syncMirror(); this.layout();
     try { window.IhmuukinNative?.orientation?.(on ? 'landscape' : 'any'); window.IhmuukinNative?.blockSystemKeyboard?.(!!on); } catch { } // Android app: landscape, no system keyboard in the headset
     if (on) { this.head.enable(); this.camera.attach(); if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().then(() => screen.orientation?.lock?.('landscape')).catch(() => { }); }
     for (const a of Object.values(this.apps)) a.onVR?.(on);
@@ -174,6 +199,8 @@ class VisionOS {
     if (k === 'camRes') this.camera.restart();
     if (k === 'handGPU') { this.settings.handTuned = true; this.save(); this.hands.reload().then(() => this.changed()); } // a manual choice wins over auto-tuning
     if (k === 'glass') this.autoLite = false, this.applyClasses();
+    if (k === 'vrRender' && v === 'mirror') { this.mirrorFailed = false; try { window.IhmuukinNative?.stereoReset?.(); } catch { } }
+    if (['ipd', 'depth', 'lensShift', 'winDist', 'vrRender'].includes(k)) this.syncMirror();
     this.changed();
   }
   save() { try { localStorage.setItem(KEY, JSON.stringify(this.fallbackEnv ? { ...this.settings, env: 'passthrough' } : this.settings)); } catch { } }
@@ -299,7 +326,8 @@ class VisionOS {
     // Only throttle hand tracking while rendering is really struggling, and lift it again when it recovers.
     this.lowFps = this.fps < 22 ? (this.lowFps || 0) + 1 : 0;
     this.hands.cap = this.lowFps >= 2 && document.body.classList.contains('started') ? 15 : null;
-    const dbg = this.settings.debug ? [`${this.fps.toFixed(0)} FPS · JS ${this.jsMs.toFixed(1)} ms · ${this.vr ? 'VR' : 'mono'}${this.autoLite || !this.settings.glass ? ' · lite' : ''}${this.errors ? ' · алдаа ' + this.errors + ': ' + this.lastError : ''}`,
+    this.syncMirror(); // the eye focal length changes once the camera starts: keep the native eye offset in step
+    const dbg = this.settings.debug ? [`${this.fps.toFixed(0)} FPS · JS ${this.jsMs.toFixed(1)} ms · ${this.vr ? (this.mirror ? 'VR · нэг зураг' : 'VR · хоёр зураг') : 'mono'}${this.mirrorInfo ? ' (' + this.mirrorInfo + ')' : ''}${this.autoLite || !this.settings.glass ? ' · lite' : ''}${this.errors ? ' · алдаа ' + this.errors + ': ' + this.lastError : ''}`,
       `Гар: ${this.hands.delegate || '-'} · ${this.hands.inferMs.toFixed(0)} ms · ${this.hands.fps.toFixed(0)} Hz · Камер ${this.camera.label}`, this.head.status + ` · yaw ${(this.head.yaw / DEG).toFixed(0)}° pitch ${(this.head.pitch / DEG).toFixed(0)}°`, 'Гар: ' + this.hands.status, ...hands.map(h => `${h.side}: ${h.gesture.phase} · pinch ${h.ratio.toFixed(2)}`)].join('\n') : '';
     for (const e of this.space.eyes) { const el = e.el.querySelector('.dbg'); if (el && el.textContent !== dbg) el.textContent = dbg; }
   }

@@ -111,6 +111,7 @@ export class EnvApp extends App {
 const ROWS = [
   ['Харагдац'],
   ['VR горим (Cardboard)', 'vr', 'toggle'],
+  ['VR зураглал', 'vrRender', 'choice', [['mirror', 'Хурдан · хоёр нүдэнд ижил'], ['dual', '3D гүнтэй · хоёр зураг']]],
   ['Орчин', 'env', 'choice', Object.entries(ENVIRONMENTS).map(([k, v]) => [k, v.name])],
   ['Нүд хоорондын зай (IPD)', 'ipd', 'step', 1, 54, 74, v => v + ' мм'],
   ['3D гүний хүч', 'depth', 'step', .25, 0, 1.5, v => Math.round(v * 100) + '%'],
@@ -147,7 +148,7 @@ export class SettingsApp extends App {
     const os = this.os, s = os.settings;
     const val = k => k === 'vr' ? os.vr : k === 'hands' ? os.hands.enabled : k === 'glass' ? s.glass : s[k];
     return {
-      list: ROWS.map(([label, key, type, a, b, c, fmt]) => {
+      list: ROWS.filter(r => r[1] !== 'vrRender' || window.IhmuukinNative?.stereo).map(([label, key, type, a, b, c, fmt]) => {
         if (!key) return `<div class="set-sec">${label}</div>`;
         let ctl = '';
         if (type === 'toggle') ctl = `<button class="tog ${val(key) ? 'on' : ''}" data-action="tog:${key}" aria-label="${label}"><i></i></button>`;
